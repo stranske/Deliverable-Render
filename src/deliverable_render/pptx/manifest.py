@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
 
 class DeckBuildError(ValueError):
     """The deck manifest or store cannot satisfy the build contract."""
+
+
+# Communication record IDs before #179 were array positions and must not rebind.
+_POSITIONAL_RECORD_SOURCE = re.compile(r"record:entry-\d+-(?:mention-\d+|thesis|publication)")
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,23 @@ def uncovered_record_ids(manifest: DeckManifest, store: Store) -> tuple[str, ...
     return tuple(record.record_id for record in store.records if record.record_id not in covered)
 
 
+def reject_positional_sources(manifest: DeckManifest, store: Store) -> None:
+    """Fail when an active slide cites a retired positional communication record ID."""
+    record_ids = {record.record_id for record in store.records}
+    for slide in manifest.slides:
+        if slide.dropped_reason is not None:
+            continue
+        if not _POSITIONAL_RECORD_SOURCE.fullmatch(slide.source):
+            continue
+        if slide.source.removeprefix("record:") in record_ids:
+            # A compact Store may name a record this way explicitly.
+            continue
+        raise DeckBuildError(
+            f"slide_id {slide.slide_id!r}: source {slide.source!r} is a retired positional "
+            "record ID; cite the entry-keyed record ID instead"
+        )
+
+
 def _resolve_layout(presentation: Presentation, layout_name: str) -> SlideLayout:
     for layout in presentation.slide_layouts:
         if layout.name == layout_name:
@@ -233,6 +255,7 @@ def build_deck(
     """Assemble a presentation from template layouts and store-backed slide content."""
     if prior is not None:
         enforce_completeness(prior, manifest)
+    reject_positional_sources(manifest, store)
 
     presentation = _load_template(template)
     if len(presentation.slides) > 0:

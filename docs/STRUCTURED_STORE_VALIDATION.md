@@ -63,11 +63,25 @@ machine that builds the deliverable. Python callers can use
 `deliverable_render.store.communication` as the single validated adapter entry
 point used by the HTML and PPTX commands.
 
-Each mention becomes `record:entry-<entry-array-index>-mention-<mention-index>`
-for a deck manifest. An entry with a thesis also becomes
-`record:entry-<entry-array-index>-thesis`. Publication evidence becomes a
-separate `record:entry-<entry-array-index>-publication`. Those IDs are stable
-for identical input order, but change when entries or mentions are reordered.
+Record IDs for a deck manifest are keyed on the required `entries[].id`, never
+on array positions. An entry with a thesis becomes `record:<entry-id>/thesis`,
+and publication evidence becomes `record:<entry-id>/publication`. Each mention
+becomes `record:<entry-id>/mention/<key>`, where `<key>` is the first 16 hex
+digits of a SHA-256 over the mention's period (`q`), `text`, and evidence
+source ID and page (or no source). The key excludes array indexes and the
+generated `fact_ref`/`evidence_id`, so inserting or reordering entries or
+mentions does not move a slide to a different record. If two records resolve to
+the same ID (for example, two mentions in one entry with equal period, text,
+source and page), the adapter fails with `record ID collision`, naming both
+input locations, before any output is written.
+
+Manifests written for the former positional scheme
+(`record:entry-<n>-mention-<m>`, `record:entry-<n>-thesis`,
+`record:entry-<n>-publication`) are not migrated or aliased. A build that cites
+one fails before publication, naming the slide and the source, and an existing
+output file is left unchanged even with `--force`. Replace the source with the
+entry-keyed ID; `render-pptx-deck` lists uncovered IDs in its warning. A legacy
+compact Store that names a record this way explicitly still resolves.
 The compact rendering model retains source ID, page, and excerpt for HTML
 links; it does not include every provenance field from evidence-object/v1.
 
