@@ -48,7 +48,7 @@ def test_public_cli_one_of_three_records_reports_uncovered_and_writes_deck(
     captured = capsys.readouterr()
     assert captured.err == (
         "render-pptx-deck: warning: uncovered_record_ids (2): "
-        '["entry-0-thesis", "entry-0-publication"]; allow_empty blank slides: 0\n'
+        '["entry-1/thesis", "entry-1/publication"]; allow_empty blank slides: 0\n'
     )
     assert json.loads(captured.out)["slides_built"] == 1
     assert len(Presentation(output).slides) == 1

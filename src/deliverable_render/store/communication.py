@@ -6,6 +6,7 @@ needs document paths and page-level citations, supplied here without inference.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -86,6 +87,13 @@ def _evidence(pointer: dict[str, Any], fact_ref: str, known: set[str]) -> Eviden
     return EvidencePointer(source, render_page, excerpt or "")
 
 
+def _mention_key(period: str, text: str, evidence: tuple[EvidencePointer, ...]) -> str:
+    """Hash mention content; array positions and generated fact_ref/evidence_id are excluded."""
+    source = [evidence[0].stable_id, evidence[0].page] if evidence else None
+    identity = json.dumps([period, text, source], ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
 def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
     """Project validated synthesis entries into existing HTML/PPTX input types."""
     paths = _validate_document_paths(paths)
@@ -102,6 +110,17 @@ def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
         documents.append(Document(source, paths[source]))
 
     records: list[Record] = []
+    locations: dict[str, str] = {}
+
+    def add(record: Record, location: str) -> None:
+        previous = locations.setdefault(record.record_id, location)
+        if previous != location:
+            raise CommunicationRenderError(
+                f"record ID collision {record.record_id!r}: {previous} and {location} "
+                "resolve to the same identity"
+            )
+        records.append(record)
+
     for entry_index, entry in enumerate(data["entries"]):
         entry_id = _text(entry.get("id"), f"entries[{entry_index}].id")
         section = _text(entry.get("name") or entry_id, f"entries[{entry_index}].name")
@@ -120,27 +139,30 @@ def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
             evidence = (_evidence(pointer, fact_ref, known),) if isinstance(pointer, dict) else ()
             text = _text(mention.get("text", ""), f"{fact_ref}.text", allow_empty=True)
             if text.strip() or evidence:
-                records.append(
+                period = _text(mention.get("q"), f"{fact_ref}.q")
+                add(
                     Record(
-                        record_id=f"entry-{entry_index}-mention-{mention_index}",
+                        record_id=f"{entry_id}/mention/{_mention_key(period, text, evidence)}",
                         entity_ref=entry_id,
-                        period=_text(mention.get("q"), f"{fact_ref}.q"),
+                        period=period,
                         section=section,
                         text=text,
                         evidence=evidence,
-                    )
+                    ),
+                    f"entries[{entry_index}].mentions[{mention_index}]",
                 )
         thesis = entry.get("thesis")
         if isinstance(thesis, str) and thesis.strip():
             period = entry.get("last") or entry.get("first")
-            records.append(
+            add(
                 Record(
-                    f"entry-{entry_index}-thesis",
+                    f"{entry_id}/thesis",
                     entry_id,
                     _text(period, f"entries[{entry_index}] thesis period"),
                     section,
                     thesis,
-                )
+                ),
+                f"entries[{entry_index}].thesis",
             )
         publication = entry.get("pub")
         if isinstance(publication, dict) and "src" in publication:
@@ -148,15 +170,16 @@ def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
             if not isinstance(detail, str) or not detail.strip():
                 detail = publication.get("state")
             fact_ref = f"entries/{entry_id}/pub"
-            records.append(
+            add(
                 Record(
-                    f"entry-{entry_index}-publication",
+                    f"{entry_id}/publication",
                     entry_id,
                     _text(entry.get("last") or entry.get("first"), f"{fact_ref} period"),
                     section,
                     _text(detail, f"{fact_ref} detail"),
                     (_evidence(publication["src"], fact_ref, known),),
-                )
+                ),
+                f"entries[{entry_index}].pub",
             )
     if not records:
         raise CommunicationRenderError("communication store has no renderable entry text")

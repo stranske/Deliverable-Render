@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from pptx import Presentation
 from deliverable_render.cli.render_docx import main as docx_main
 from deliverable_render.cli.render_html import main as html_main
 from deliverable_render.cli.render_pptx import main as pptx_main
+from deliverable_render.pptx.manifest import DeckBuildError, DeckManifest, build_deck
 from deliverable_render.store.communication import (
     CommunicationRenderError,
     adapt_profile,
@@ -33,6 +35,7 @@ PATHS = FIXTURES / "communication_paths.json"
 MEMO = FIXTURES / "communication_memo.json"
 MANIFEST = FIXTURES / "communication_deck.json"
 TEMPLATE = HERE / "fixtures" / "deck" / "synthetic_template.pptx"
+CAPITAL_MENTION = "entry-1/mention/f3359b9b00ee729d"
 
 
 @pytest.mark.parametrize("existing_output", [False, True])
@@ -108,7 +111,7 @@ def test_pptx_cli_summary_and_uncovered_warning(
     }
     assert captured.err == (
         "render-pptx-deck: warning: uncovered_record_ids (2): "
-        '["entry-0-thesis", "entry-0-publication"]; allow_empty blank slides: 0\n'
+        '["entry-1/thesis", "entry-1/publication"]; allow_empty blank slides: 0\n'
     )
     assert len(Presentation(output).slides) == 1
 
@@ -214,9 +217,9 @@ def test_validated_store_renders_all_three_public_outputs(tmp_path: Path) -> Non
     data, paths = load_profile(STORE, PATHS)
     adapted = adapt_store(data, paths)
     assert [record.record_id for record in adapted.records] == [
-        "entry-0-mention-0",
-        "entry-0-thesis",
-        "entry-0-publication",
+        CAPITAL_MENTION,
+        "entry-1/thesis",
+        "entry-1/publication",
     ]
     assert adapted.records[0].evidence[0].page == 3
     assert adapted.records[1].text == "Assets of $36B"
@@ -487,7 +490,7 @@ def test_publication_render_falls_back_from_blank_detail_to_state() -> None:
     adapted = adapt_store(data, json.loads(PATHS.read_text(encoding="utf-8")))
 
     publication_record = next(
-        record for record in adapted.records if record.record_id == "entry-0-publication"
+        record for record in adapted.records if record.record_id == "entry-1/publication"
     )
     assert publication_record.text == "Published via state fallback"
 
@@ -806,6 +809,117 @@ def test_missing_page_fails_validation_before_projection(tmp_path: Path) -> None
             == 2
         )
         assert not out.exists()
+
+
+def _slide_body(pptx: bytes) -> str:
+    slide = Presentation(BytesIO(pptx)).slides[0]
+    title = slide.shapes.title
+    return " ".join(
+        shape.text for shape in slide.shapes if shape != title and getattr(shape, "text", "")
+    )
+
+
+def test_carried_slide_keeps_record_after_entry_insert_and_mention_reorder() -> None:
+    paths = json.loads(PATHS.read_text(encoding="utf-8"))
+    manifest = DeckManifest.from_mapping(json.loads(MANIFEST.read_text(encoding="utf-8")))
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    data["entries"][0]["mentions"].append(
+        {"q": "2025Q1", "entry_id": "entry-1", "text": "Capital of $30B"}
+    )
+    first, first_summary = build_deck(TEMPLATE, manifest, adapt_store(data, paths))
+    assert first_summary.slides_built == 1
+    assert _slide_body(first) == "Capital of $36B"
+
+    edition = deepcopy(data)
+    edition["entries"][0]["mentions"].reverse()
+    edition["entries"].insert(
+        0,
+        {
+            "id": "entry-0",
+            "name": "Capital",
+            "first": "2025Q2",
+            "mentions": [{"q": "2025Q2", "text": "Different entry content"}],
+        },
+    )
+    second, summary = build_deck(TEMPLATE, manifest, adapt_store(edition, paths), prior=manifest)
+    assert summary.slides_carried == 1
+    assert summary.slides_missing_source == 0
+    assert _slide_body(second) == "Capital of $36B"
+
+
+def test_mention_ids_are_content_keyed_and_order_independent() -> None:
+    paths = json.loads(PATHS.read_text(encoding="utf-8"))
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    src = data["entries"][0]["mentions"][0]["src"]
+    data["entries"][0]["mentions"] = [
+        {"q": "2025Q1", "text": "Same text", "src": dict(src)},
+        {"q": "2025Q2", "text": "Same text", "src": dict(src)},
+        {"q": "2025Q2", "text": "Same text", "src": {**src, "page": 5}},
+        {"q": "2025Q2", "text": "Same text"},
+    ]
+    assert all("evidence_id" not in m.get("src", {}) for m in data["entries"][0]["mentions"])
+
+    def mention_ids(store: dict) -> dict[tuple[str, int | None], str]:
+        return {
+            (record.period, record.evidence[0].page if record.evidence else None): record.record_id
+            for record in adapt_store(store, paths).records
+            if "/mention/" in record.record_id
+        }
+
+    forward = mention_ids(data)
+    assert len(set(forward.values())) == 4
+    assert all(key.startswith("entry-1/mention/") for key in forward.values())
+    reordered = deepcopy(data)
+    reordered["entries"][0]["mentions"].reverse()
+    assert mention_ids(reordered) == forward
+
+    duplicate = deepcopy(data)
+    duplicate["entries"][0]["mentions"].append(dict(data["entries"][0]["mentions"][1]))
+    with pytest.raises(
+        CommunicationRenderError,
+        match=r"record ID collision .*entries\[0\]\.mentions\[1\] and entries\[0\]\.mentions\[4\]",
+    ):
+        adapt_store(duplicate, paths)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("force", [False, True])
+def test_positional_manifest_source_fails_before_publication(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], existing: bool, force: bool
+) -> None:
+    manifest = tmp_path / "positional.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "slides": [
+                    {
+                        "slide_id": "capital",
+                        "title": "Capital",
+                        "layout": "Title and Content",
+                        "source": "record:entry-0-mention-0",
+                        "allow_empty": True,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "deck.pptx"
+    if existing:
+        output.write_bytes(b"preserve existing output")
+    args = _diagnostic_args(output, manifest) + (["--force"] if force else [])
+    assert pptx_main(args) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "slide_id 'capital'" in captured.err
+    assert "'record:entry-0-mention-0' is a retired positional record ID" in captured.err
+    assert output.read_bytes() == b"preserve existing output" if existing else not output.exists()
+    with pytest.raises(DeckBuildError, match="retired positional"):
+        build_deck(
+            TEMPLATE,
+            DeckManifest.from_mapping(json.loads(manifest.read_text(encoding="utf-8"))),
+            adapt_profile(STORE, PATHS),
+        )
 
 
 def test_blank_unsourced_mention_is_skipped(tmp_path: Path) -> None:
