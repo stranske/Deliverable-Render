@@ -191,14 +191,10 @@ def test_versioned_store_renders_both_source_page_links(tmp_path: Path) -> None:
     collector = _LinkCollector()
     collector.feed(html)
 
-    assert any(
-        href.startswith("file://") and href.endswith(f"source/{bundle.sha_a}.pdf#page=1")
-        for href in collector.hrefs
-    )
-    assert any(
-        href.startswith("file://") and href.endswith(f"source/{bundle.sha_b}.pdf#page=3")
-        for href in collector.hrefs
-    )
+    expected_a = f"{(tmp_path / 'source' / f'{bundle.sha_a}.pdf').resolve().as_uri()}#page=1"
+    expected_b = f"{(tmp_path / 'source' / f'{bundle.sha_b}.pdf').resolve().as_uri()}#page=3"
+    assert expected_a in collector.hrefs
+    assert expected_b in collector.hrefs
     assert "1.75% a year (Commitment Period), stated by stranske/Doc-Lineage" in html
     assert "1.25% a year (thereafter), stated by stranske/Doc-Lineage" in html
     assert "1.25% a year, stated by stranske/Inv-Man-Intake" in html

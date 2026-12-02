@@ -16,8 +16,8 @@ Turn a structured store into the deliverables people actually read: a deep-linke
 
 A store written by another repository opts into cross-repo rules by setting top-level `"schema_version": "render-store/v1"`. Stores without `schema_version` keep the unversioned rules unchanged; any other `schema_version` value fails validation with code `schema-version` at `/schema_version`.
 
-- **`fact_ref` rule:** in a `render-store/v1` store, a native `evidence-object/v1` pointer's `fact_ref` names the upstream fact (any non-empty string, such as `var:<64 hex>`) and is preserved unchanged instead of having to match the enclosing `entries/<id>/mentions/<n>` path. Zero-based `locator.page` indices still render as one-based `#page=<n>` links.
-- **`--document-root`:** pass `--document-root <folder>` to `render-html-hub` to resolve relative paths in `--document-paths` (such as `source/<sha256>.pdf`) against that folder. Paths resolving outside the root are refused; omitting `--document-root` keeps the absolute-path requirement.
+- **`fact_ref` rule:** in a `render-store/v1` store, a native `evidence-object/v1` pointer's `fact_ref` names the upstream fact (any non-empty string, such as `var:<64 hex>`) instead of having to match the enclosing `entries/<id>/mentions/<n>` path. Validation accepts it without rewriting, while adaptation into `Store` and rendered HTML discards it. Zero-based `locator.page` indices still render as one-based `#page=<n>` links.
+- **`--document-root`:** pass `--document-root <folder>` to `render-html-hub` to resolve relative paths in `--document-paths` (such as `source/<sha256>.pdf`) against that folder. Containment applies to relative paths only: relative paths resolving to or outside the root are refused, while absolute paths remain accepted as given; omitting `--document-root` keeps the absolute-path requirement.
 
 ```bash
 render-html-hub --store store.json --document-paths document-paths.json \
