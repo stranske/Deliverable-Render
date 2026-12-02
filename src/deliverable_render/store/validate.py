@@ -126,11 +126,17 @@ def _validate_native_page_agreement(pointer: dict[str, Any]) -> None:
         )
 
 
-def project_evidence(pointer: dict[str, Any], *, fact_ref: str) -> dict[str, Any]:
+def project_evidence(
+    pointer: dict[str, Any], *, fact_ref: str, upstream_fact_ref: bool = False
+) -> dict[str, Any]:
     """Project an explicit pointer without inventing extraction method or excerpt."""
     if pointer.get("schema_version") == "evidence-object/v1":
         native = dict(pointer)
-        if native.get("fact_ref") != fact_ref:
+        if upstream_fact_ref:
+            native_fact_ref = native.get("fact_ref")
+            if not isinstance(native_fact_ref, str) or not native_fact_ref.strip():
+                raise ValueError("fact_ref must be a nonempty string")
+        elif native.get("fact_ref") != fact_ref:
             raise ValueError("fact_ref does not match the enclosing store location")
         _validate_native_page_agreement(native)
         return native
@@ -174,6 +180,8 @@ def _validate_pointer(
     validator: Draft202012Validator,
     document_ids: set[str],
     report: ValidationReport,
+    *,
+    upstream_fact_ref: bool = False,
 ) -> None:
     if not isinstance(pointer, dict):
         report.fail(
@@ -183,7 +191,9 @@ def _validate_pointer(
         )
         return
     try:
-        projected = project_evidence(pointer, fact_ref=fact_ref)
+        projected = project_evidence(
+            pointer, fact_ref=fact_ref, upstream_fact_ref=upstream_fact_ref
+        )
     except EvidencePageConflictError as exc:
         report.fail("evidence-page-conflict", _path(_path(path, "locator"), "page"), str(exc))
         return
@@ -262,6 +272,18 @@ def validate_store(path: Path) -> ValidationReport:
     if not isinstance(data, dict):
         report.fail("type", "", "expected a top-level object")
         return report
+    upstream_fact_ref = False
+    if "schema_version" in data:
+        schema_version = data["schema_version"]
+        if schema_version == "render-store/v1":
+            upstream_fact_ref = True
+        else:
+            report.fail(
+                "schema-version",
+                "/schema_version",
+                f"unsupported schema_version {schema_version!r}; expected 'render-store/v1'",
+            )
+            return report
     for name in REQUIRED_TOP_LEVEL:
         if name not in data:
             report.fail("missing", _path("", name), "required store field is absent")
@@ -319,6 +341,7 @@ def validate_store(path: Path) -> ValidationReport:
                     validator,
                     document_ids,
                     report,
+                    upstream_fact_ref=upstream_fact_ref,
                 )
             text = mention.get("text", "")
             if not isinstance(text, str):
@@ -336,6 +359,7 @@ def validate_store(path: Path) -> ValidationReport:
                 validator,
                 document_ids,
                 report,
+                upstream_fact_ref=upstream_fact_ref,
             )
             detail = publication.get("detail")
             state = publication.get("state")

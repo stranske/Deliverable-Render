@@ -1,0 +1,275 @@
+"""External versioned render stores with upstream fact_ref and relative document paths."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+from deliverable_render.cli.render_html import main as html_main
+from deliverable_render.store.validate import validate_store
+
+
+class _LinkCollector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "a":
+            return
+        for name, value in attrs:
+            if name == "href" and value is not None:
+                self.hrefs.append(value)
+
+
+@dataclass(frozen=True)
+class _ExternalStoreBundle:
+    store_path: Path
+    paths_path: Path
+    store_data: dict[str, Any]
+    sha_a: str
+    sha_b: str
+
+
+def _write_external_store(tmp_path: Path) -> _ExternalStoreBundle:
+    source_dir = tmp_path / "source"
+    source_dir.mkdir(parents=True, exist_ok=True)
+
+    bytes_a = b"%PDF-1.4\n% synthetic_lpa\n"
+    bytes_b = b"%PDF-1.4\n% summit_arc_investment_update\n"
+    sha_a = hashlib.sha256(bytes_a).hexdigest()
+    sha_b = hashlib.sha256(bytes_b).hexdigest()
+
+    (source_dir / f"{sha_a}.pdf").write_bytes(bytes_a)
+    (source_dir / f"{sha_b}.pdf").write_bytes(bytes_b)
+
+    fact_1 = "var:" + hashlib.sha256(b"fact-1").hexdigest()
+    fact_2 = "var:" + hashlib.sha256(b"fact-2").hexdigest()
+    fact_3 = "var:" + hashlib.sha256(b"fact-3").hexdigest()
+
+    store_data: dict[str, Any] = {
+        "schema_version": "render-store/v1",
+        "fund": {
+            "name": "fund:summit_arc_special_situations",
+            "entity_ref": "fund:summit_arc_special_situations",
+        },
+        "periods": [
+            {"id": "2024-06-30", "sort": 1, "label": "2024-06-30", "kind": "as_of"},
+            {"id": "2026-03-04", "sort": 2, "label": "2026-03-04", "kind": "as_of"},
+        ],
+        "entries": [
+            {
+                "id": "fees.management_fee_rate",
+                "name": "Management fee rate",
+                "first": "2024-06-30",
+                "last": "2026-03-04",
+                "thesis": (
+                    "Sources differ. stranske/Doc-Lineage (2024-06-30): "
+                    "1.75% a year, then 1.25% a year. "
+                    "stranske/Inv-Man-Intake (2026-03-04): 1.25% a year."
+                ),
+                "mentions": [
+                    {
+                        "q": "2024-06-30",
+                        "entry_id": "fees.management_fee_rate",
+                        "text": "1.75% a year (Commitment Period), stated by stranske/Doc-Lineage",
+                        "value": 0.0175,
+                        "unit": "ratio_per_year",
+                        "producer": "stranske/Doc-Lineage",
+                        "step": 0,
+                        "src": {
+                            "schema_version": "evidence-object/v1",
+                            "evidence_id": "ev-a-0",
+                            "fact_ref": fact_1,
+                            "source_id": sha_a,
+                            "method": "text",
+                            "excerpt": "an annual management fee equal to 1.75%",
+                            "locator": {"page": 0},
+                        },
+                    },
+                    {
+                        "q": "2024-06-30",
+                        "entry_id": "fees.management_fee_rate",
+                        "text": "1.25% a year (thereafter), stated by stranske/Doc-Lineage",
+                        "value": 0.0125,
+                        "unit": "ratio_per_year",
+                        "producer": "stranske/Doc-Lineage",
+                        "step": 1,
+                        "src": {
+                            "schema_version": "evidence-object/v1",
+                            "evidence_id": "ev-a-1",
+                            "fact_ref": fact_2,
+                            "source_id": sha_a,
+                            "method": "text",
+                            "excerpt": "and 1.25% of invested capital thereafter",
+                            "locator": {"page": 0},
+                        },
+                    },
+                    {
+                        "q": "2026-03-04",
+                        "entry_id": "fees.management_fee_rate",
+                        "text": "1.25% a year, stated by stranske/Inv-Man-Intake",
+                        "value": 0.0125,
+                        "unit": "ratio_per_year",
+                        "producer": "stranske/Inv-Man-Intake",
+                        "src": {
+                            "schema_version": "evidence-object/v1",
+                            "evidence_id": "ev-b-0",
+                            "fact_ref": fact_3,
+                            "source_id": sha_b,
+                            "method": "text",
+                            "excerpt": "Management Fee: 1.25%",
+                            "locator": {"page": 2},
+                        },
+                    },
+                ],
+            }
+        ],
+        "themes": [],
+        "documents": [
+            {"stable_id": sha_a, "name": "synthetic_lpa.pdf"},
+            {"stable_id": sha_b, "name": "summit_arc_investment_update.pdf"},
+        ],
+        "gaps": [],
+    }
+
+    store_path = tmp_path / "store.json"
+    store_path.write_text(json.dumps(store_data, indent=2), encoding="utf-8")
+
+    document_paths = {
+        sha_a: f"source/{sha_a}.pdf",
+        sha_b: f"source/{sha_b}.pdf",
+    }
+    paths_path = tmp_path / "document-paths.json"
+    paths_path.write_text(json.dumps(document_paths, indent=2), encoding="utf-8")
+
+    return _ExternalStoreBundle(
+        store_path=store_path,
+        paths_path=paths_path,
+        store_data=store_data,
+        sha_a=sha_a,
+        sha_b=sha_b,
+    )
+
+
+def test_versioned_store_validates_with_upstream_fact_ref(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    mentions = bundle.store_data["entries"][0]["mentions"]
+    assert len(mentions) == 3
+    for mention in mentions:
+        assert re.fullmatch(r"var:[0-9a-f]{64}", mention["src"]["fact_ref"])
+
+    report = validate_store(bundle.store_path)
+    assert report.issues == []
+    assert report.valid
+
+
+def test_versioned_store_renders_both_source_page_links(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    output_path = tmp_path / "hub.html"
+
+    exit_code = html_main(
+        [
+            "--store",
+            str(bundle.store_path),
+            "--document-paths",
+            str(bundle.paths_path),
+            "--document-root",
+            str(tmp_path),
+            "--out",
+            str(output_path),
+        ]
+    )
+    assert exit_code == 0
+
+    html = output_path.read_text(encoding="utf-8")
+    collector = _LinkCollector()
+    collector.feed(html)
+
+    expected_a = f"{(tmp_path / 'source' / f'{bundle.sha_a}.pdf').resolve().as_uri()}#page=1"
+    expected_b = f"{(tmp_path / 'source' / f'{bundle.sha_b}.pdf').resolve().as_uri()}#page=3"
+    assert expected_a in collector.hrefs
+    assert expected_b in collector.hrefs
+    assert "1.75% a year (Commitment Period), stated by stranske/Doc-Lineage" in html
+    assert "1.25% a year (thereafter), stated by stranske/Doc-Lineage" in html
+    assert "1.25% a year, stated by stranske/Inv-Man-Intake" in html
+
+
+def test_unversioned_store_still_refuses_foreign_fact_ref(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    unversioned = dict(bundle.store_data)
+    del unversioned["schema_version"]
+    bundle.store_path.write_text(json.dumps(unversioned, indent=2), encoding="utf-8")
+
+    report = validate_store(bundle.store_path)
+    assert not report.valid
+    assert any(
+        "fact_ref does not match the enclosing store location" in issue.message
+        for issue in report.issues
+    )
+
+
+def test_unknown_schema_version_is_refused(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    unknown = dict(bundle.store_data)
+    unknown["schema_version"] = "render-store/v9"
+    bundle.store_path.write_text(json.dumps(unknown, indent=2), encoding="utf-8")
+
+    report = validate_store(bundle.store_path)
+    assert not report.valid
+    assert len(report.issues) == 1
+    assert report.issues[0].code == "schema-version"
+    assert report.issues[0].path == "/schema_version"
+
+
+def test_relative_path_needs_document_root(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+
+    out_without_root = tmp_path / "hub-no-root.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(bundle.store_path),
+                "--document-paths",
+                str(bundle.paths_path),
+                "--out",
+                str(out_without_root),
+            ]
+        )
+        == 2
+    )
+    assert not out_without_root.exists()
+
+    escaping_paths = tmp_path / "escaping-paths.json"
+    escaping_paths.write_text(
+        json.dumps(
+            {
+                bundle.sha_a: "../outside.pdf",
+                bundle.sha_b: f"source/{bundle.sha_b}.pdf",
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_escaping = tmp_path / "hub-escaping.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(bundle.store_path),
+                "--document-paths",
+                str(escaping_paths),
+                "--document-root",
+                str(tmp_path),
+                "--out",
+                str(out_escaping),
+            ]
+        )
+        == 2
+    )
+    assert not out_escaping.exists()
