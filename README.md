@@ -12,6 +12,18 @@ Turn a structured store into the deliverables people actually read: a deep-linke
 - WebAssembly is unverified in that environment. Nothing here may depend on Pyodide or stlite until a probe proves it loads there.
 - Synthetic and public inputs only in this repository. No proprietary material is ever committed or used in tests.
 
+## Render a store from another repository
+
+A store written by another repository opts into cross-repo rules by setting top-level `"schema_version": "render-store/v1"`. Stores without `schema_version` keep the unversioned rules unchanged; any other `schema_version` value fails validation with code `schema-version` at `/schema_version`.
+
+- **`fact_ref` rule:** in a `render-store/v1` store, a native `evidence-object/v1` pointer's `fact_ref` names the upstream fact (any non-empty string, such as `var:<64 hex>`) and is preserved unchanged instead of having to match the enclosing `entries/<id>/mentions/<n>` path. Zero-based `locator.page` indices still render as one-based `#page=<n>` links.
+- **`--document-root`:** pass `--document-root <folder>` to `render-html-hub` to resolve relative paths in `--document-paths` (such as `source/<sha256>.pdf`) against that folder. Paths resolving outside the root are refused; omitting `--document-root` keeps the absolute-path requirement.
+
+```bash
+render-html-hub --store store.json --document-paths document-paths.json \
+  --document-root . --out hub.html
+```
+
 ## Shape
 
 ```

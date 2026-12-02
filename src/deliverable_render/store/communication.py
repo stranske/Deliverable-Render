@@ -32,23 +32,38 @@ def _text(value: Any, location: str, *, allow_empty: bool = False) -> str:
     return value
 
 
-def _validate_document_paths(paths: object) -> dict[str, str]:
-    """Copy and validate the explicit source-ID-to-absolute-path mapping."""
+def _validate_document_paths(paths: object, document_root: Path | None = None) -> dict[str, str]:
+    """Copy and validate the explicit source-ID-to-path mapping."""
     if not isinstance(paths, dict):
         raise CommunicationRenderError("document-path mapping must be a JSON object")
+    root = document_root.resolve() if document_root is not None else None
     validated: dict[str, str] = {}
     for raw_key, raw_value in paths.items():
         key = _text(raw_key, "document-path mapping key")
         value = _text(raw_value, f"document-path mapping for {key!r}")
-        if not (Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
+        if Path(value).is_absolute() or PureWindowsPath(value).is_absolute():
+            validated[key] = value
+        elif root is not None:
+            if PureWindowsPath(value).drive or PureWindowsPath(value).root:
+                raise CommunicationRenderError(
+                    f"document-path mapping for {key!r} resolves outside document root"
+                )
+            resolved = (root / value).resolve()
+            if resolved == root or not resolved.is_relative_to(root):
+                raise CommunicationRenderError(
+                    f"document-path mapping for {key!r} resolves outside document root"
+                )
+            validated[key] = str(resolved)
+        else:
             raise CommunicationRenderError(
                 f"document-path mapping for {key!r} must be an absolute local path"
             )
-        validated[key] = value
     return validated
 
 
-def load_profile(store_path: Path, paths_path: Path) -> tuple[dict[str, Any], dict[str, str]]:
+def load_profile(
+    store_path: Path, paths_path: Path, document_root: Path | None = None
+) -> tuple[dict[str, Any], dict[str, str]]:
     """Validate the source and load its separate, explicit document-path map."""
     report = validate_store(store_path)
     if not report.valid:
@@ -59,12 +74,20 @@ def load_profile(store_path: Path, paths_path: Path) -> tuple[dict[str, Any], di
         paths = json.loads(paths_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CommunicationRenderError(f"document-path mapping: {exc}") from exc
-    return data, _validate_document_paths(paths)
+    return data, _validate_document_paths(paths, document_root=document_root)
 
 
-def _evidence(pointer: dict[str, Any], fact_ref: str, known: set[str]) -> EvidencePointer:
+def _evidence(
+    pointer: dict[str, Any],
+    fact_ref: str,
+    known: set[str],
+    *,
+    upstream_fact_ref: bool = False,
+) -> EvidencePointer:
     try:
-        projected = project_evidence(pointer, fact_ref=fact_ref)
+        projected = project_evidence(
+            pointer, fact_ref=fact_ref, upstream_fact_ref=upstream_fact_ref
+        )
     except ValueError as exc:
         raise CommunicationRenderError(f"{fact_ref}: {exc}") from exc
     source = _text(projected["source_id"], f"{fact_ref} source_id")
@@ -94,9 +117,20 @@ def _mention_key(period: str, text: str, evidence: tuple[EvidencePointer, ...]) 
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
 
 
-def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
+def adapt_store(
+    data: dict[str, Any], paths: dict[str, str], document_root: Path | None = None
+) -> Store:
     """Project validated synthesis entries into existing HTML/PPTX input types."""
-    paths = _validate_document_paths(paths)
+    upstream_fact_ref = False
+    if "schema_version" in data:
+        schema_version = data["schema_version"]
+        if schema_version == "render-store/v1":
+            upstream_fact_ref = True
+        else:
+            raise CommunicationRenderError(
+                f"unsupported schema_version {schema_version!r}; expected 'render-store/v1'"
+            )
+    paths = _validate_document_paths(paths, document_root=document_root)
     documents: list[Document] = []
     known: set[str] = set()
     for index, raw in enumerate(data["documents"]):
@@ -136,7 +170,11 @@ def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
                 )
             fact_ref = f"entries/{entry_id}/mentions/{mention_index}"
             pointer = mention.get("src")
-            evidence = (_evidence(pointer, fact_ref, known),) if isinstance(pointer, dict) else ()
+            evidence = (
+                (_evidence(pointer, fact_ref, known, upstream_fact_ref=upstream_fact_ref),)
+                if isinstance(pointer, dict)
+                else ()
+            )
             text = _text(mention.get("text", ""), f"{fact_ref}.text", allow_empty=True)
             if text.strip() or evidence:
                 period = _text(mention.get("q"), f"{fact_ref}.q")
@@ -177,7 +215,11 @@ def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
                     _text(entry.get("last") or entry.get("first"), f"{fact_ref} period"),
                     section,
                     _text(detail, f"{fact_ref} detail"),
-                    (_evidence(publication["src"], fact_ref, known),),
+                    (
+                        _evidence(
+                            publication["src"], fact_ref, known, upstream_fact_ref=upstream_fact_ref
+                        ),
+                    ),
                 ),
                 f"entries[{entry_index}].pub",
             )
@@ -186,10 +228,10 @@ def adapt_store(data: dict[str, Any], paths: dict[str, str]) -> Store:
     return Store(tuple(records), tuple(documents))
 
 
-def adapt_profile(store_path: Path, paths_path: Path) -> Store:
+def adapt_profile(store_path: Path, paths_path: Path, document_root: Path | None = None) -> Store:
     """Validate and adapt a communication-synthesis file for HTML/PPTX renderers."""
-    data, paths = load_profile(store_path, paths_path)
-    return adapt_store(data, paths)
+    data, paths = load_profile(store_path, paths_path, document_root=document_root)
+    return adapt_store(data, paths, document_root=document_root)
 
 
 def adapt_memo(data: dict[str, Any], overlay_path: Path) -> StructuredStore:
