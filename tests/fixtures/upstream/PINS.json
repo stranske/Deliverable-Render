@@ -1,0 +1,40 @@
+{
+  "importer": {
+    "command": [
+      "mosaic-import",
+      "{run:doc-lineage}",
+      "{run:inv-man-intake}",
+      "--output",
+      "{output}"
+    ],
+    "commit": "36713491b1de1e833257fa389d35746756202592",
+    "repo": "stranske/Manager-Mosaic"
+  },
+  "producers": [
+    {
+      "command": [
+        "bash",
+        "scripts/emit_reference_run.sh",
+        "{output}"
+      ],
+      "commit": "df3a9b62cef79c5768c46ff90daa8eee2c1bce23",
+      "extras": [],
+      "name": "doc-lineage",
+      "repo": "stranske/Doc-Lineage"
+    },
+    {
+      "command": [
+        "bash",
+        "scripts/emit_reference_run.sh",
+        "{output}"
+      ],
+      "commit": "9141d7bda4ac2571944e0cc03657690185349d3a",
+      "extras": [
+        "extraction-doc-lineage"
+      ],
+      "name": "inv-man-intake",
+      "repo": "stranske/Inv-Man-Intake"
+    }
+  ],
+  "store_sha256": "893f305d8d0361acb66f1b460c52f59eb918e4fefb78c1ce8e38de885efde4b4"
+}

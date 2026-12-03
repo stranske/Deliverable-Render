@@ -1,0 +1,10 @@
+{
+  "joins": [
+    {
+      "id": "J3",
+      "stage": "fixtures",
+      "upstream": "stranske/Manager-Mosaic",
+      "test": "tests/store/test_join_mosaic_output.py::test_committed_store_renders_a_link_to_each_source_page"
+    }
+  ]
+}

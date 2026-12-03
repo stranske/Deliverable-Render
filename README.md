@@ -24,6 +24,25 @@ render-html-hub --store store.json --document-paths document-paths.json \
   --document-root . --out hub.html
 ```
 
+### Upstream store fixture
+
+`tests/fixtures/upstream/mosaic-output/` holds a committed copy of the folder
+`stranske/Manager-Mosaic` writes when `mosaic-import` joins two reference runs
+from `stranske/Doc-Lineage` and `stranske/Inv-Man-Intake`: `render-store.json`,
+`document-paths.json`, `mosaic-records.jsonl`, and hashed PDFs under `source/`.
+Pin commits live in `tests/fixtures/upstream/PINS.json`.
+
+Regenerate the folder from those pins (network and git required; not run in CI):
+
+```bash
+python scripts/refresh_upstream_fixtures.py
+```
+
+`interop/joins.json` declares join **J3** at stage `fixtures`: this repository
+proves it can validate and render that committed store, with
+`tests/store/test_join_mosaic_output.py::test_committed_store_renders_a_link_to_each_source_page`
+as the named check.
+
 ## Shape
 
 ```
