@@ -24,6 +24,20 @@ render-html-hub --store store.json --document-paths document-paths.json \
   --document-root . --out hub.html
 ```
 
+### Upstream store fixture
+
+`tests/fixtures/upstream/mosaic-output/` holds a committed copy of a 
+`render-store/v1` store produced by `stranske/Manager-Mosaic`'s `mosaic-import`
+from reference runs of `stranske/Doc-Lineage` and `stranske/Inv-Man-Intake`.
+The folder contains `render-store.json`, `document-paths.json`, `mosaic-records.jsonl`,
+and the two PDFs under `source/`. Refresh it with:
+
+```bash
+python scripts/refresh_upstream_fixtures.py
+```
+
+`interop/joins.json` declares join J3 at stage `fixtures` for this path.
+
 ## Shape
 
 ```

@@ -1,0 +1,95 @@
+{
+  "schema_version": "render-store/v1",
+  "fund": {
+    "summit_arc_special_situations": {
+      "fund_id": "summit_arc_special_situations",
+      "name": "Summit Arc Special Situations"
+    }
+  },
+  "periods": [
+    {
+      "id": "2024-06-30",
+      "sort": 1,
+      "label": "2024-06-30",
+      "kind": "as_of"
+    },
+    {
+      "id": "2026-03-04",
+      "sort": 2,
+      "label": "2026-03-04",
+      "kind": "as_of"
+    }
+  ],
+  "entries": [
+    {
+      "id": "fees.management_fee_rate",
+      "thesis": "Sources differ. stranske/Doc-Lineage (2024-06-30): 1.75% a year, then 1.25% a year. stranske/Inv-Man-Intake (2026-03-04): 1.25% a year.",
+      "first": "2024-06-30",
+      "last": "2026-03-04",
+      "unit": "ratio_per_year",
+      "themes": [],
+      "mentions": [
+        {
+          "q": "2024-06-30",
+          "text": "1.75% a year",
+          "src": {
+            "schema_version": "evidence-object/v1",
+            "evidence_id": "ev-0",
+            "source_id": "a2f529c197f4051084cf0547b7aee232ca39205c4265e2bbddf8dbd09bf3779f",
+            "method": "text",
+            "excerpt": "1.75% a year",
+            "locator": {
+              "page": 0
+            },
+            "fact_ref": "var:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "value": 0.0175
+        },
+        {
+          "q": "2024-06-30",
+          "text": "1.25% a year",
+          "src": {
+            "schema_version": "evidence-object/v1",
+            "evidence_id": "ev-1",
+            "source_id": "a2f529c197f4051084cf0547b7aee232ca39205c4265e2bbddf8dbd09bf3779f",
+            "method": "text",
+            "excerpt": "1.25% a year",
+            "locator": {
+              "page": 0
+            },
+            "fact_ref": "var:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "value": 0.0125
+        },
+        {
+          "q": "2026-03-04",
+          "text": "1.25% a year",
+          "src": {
+            "schema_version": "evidence-object/v1",
+            "evidence_id": "ev-2",
+            "source_id": "33c4d0fd32173be52689acd2ea6b1005d96d2a2bbe3e8172e2ebc81fb0412e9f",
+            "method": "text",
+            "excerpt": "1.25% a year",
+            "locator": {
+              "page": 2
+            },
+            "fact_ref": "var:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "value": 0.0125
+        }
+      ]
+    }
+  ],
+  "themes": [],
+  "documents": [
+    {
+      "stable_id": "a2f529c197f4051084cf0547b7aee232ca39205c4265e2bbddf8dbd09bf3779f",
+      "name": "a2f529c197f4051084cf0547b7aee232ca39205c4265e2bbddf8dbd09bf3779f.pdf"
+    },
+    {
+      "stable_id": "33c4d0fd32173be52689acd2ea6b1005d96d2a2bbe3e8172e2ebc81fb0412e9f",
+      "name": "33c4d0fd32173be52689acd2ea6b1005d96d2a2bbe3e8172e2ebc81fb0412e9f.pdf"
+    }
+  ],
+  "gaps": []
+}
