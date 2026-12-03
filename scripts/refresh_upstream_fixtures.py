@@ -361,6 +361,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             except BaseException:
                 if backup_dir is not None:
                     _restore_output_from_backup(backup_dir, OUTPUT_DIR)
+                elif OUTPUT_DIR.exists():
+                    shutil.rmtree(OUTPUT_DIR)
                 raise
             _discard_backup_dir(backup_dir)
             print(f"updated mosaic-output {old_hash} -> {new_hash}")

@@ -143,3 +143,35 @@ def test_pin_write_failure_restores_committed_output(refresh_ctx) -> None:
     assert (output_dir / "render-store.json").read_bytes() == before_store
     pins = json.loads(pins_path.read_text(encoding="utf-8"))
     assert pins == json.loads(COMMITTED_UPSTREAM.joinpath("PINS.json").read_text(encoding="utf-8"))
+
+
+def test_pin_write_failure_removes_output_when_target_was_absent(refresh_ctx) -> None:
+    mod, pins_path, output_dir = refresh_ctx
+    shutil.rmtree(output_dir)
+
+    def fake_producer(pin, tmp_root: Path) -> Path:
+        run_dir = tmp_root / f"{pin['name']}-run"
+        run_dir.mkdir()
+        return run_dir
+
+    def fake_importer(importer, *, run_dirs, tmp_root: Path) -> Path:
+        out_dir = tmp_root / "mosaic-output"
+        shutil.copytree(COMMITTED_OUTPUT, out_dir)
+        store_path = out_dir / "render-store.json"
+        store_path.write_bytes(store_path.read_bytes() + b" ")
+        return out_dir
+
+    def failing_write_pins(pins_path_arg: Path, data: dict) -> None:
+        raise OSError("simulated pin write failure")
+
+    with (
+        patch.object(mod, "_refresh_producer", side_effect=fake_producer),
+        patch.object(mod, "_refresh_importer", side_effect=fake_importer),
+        patch.object(mod, "_write_pins", side_effect=failing_write_pins),
+        pytest.raises(OSError, match="simulated pin write failure"),
+    ):
+        mod.main([])
+
+    assert not output_dir.exists()
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    assert pins == json.loads(COMMITTED_UPSTREAM.joinpath("PINS.json").read_text(encoding="utf-8"))
