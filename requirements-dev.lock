@@ -10,7 +10,7 @@ black==26.10.1
     # via deliverable-render (pyproject.toml)
 click==8.3.1
     # via black
-coverage==7.17.4
+coverage==7.18.0
     # via pytest-cov
 iniconfig==2.3.0
     # via pytest
