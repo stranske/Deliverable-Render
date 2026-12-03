@@ -114,7 +114,31 @@ def _write_pins(pins_path: Path, data: dict[str, Any]) -> None:
         raise
 
 
-def _replace_output_dir(out_dir: Path, target_dir: Path) -> None:
+def _file_tree_sha256(root: Path) -> dict[str, str]:
+    if not root.is_dir():
+        return {}
+    hashes: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            rel = path.relative_to(root).as_posix()
+            hashes[rel] = _sha256_file(path)
+    return hashes
+
+
+def _output_matches_committed(generated: Path, committed: Path) -> bool:
+    for filename in REQUIRED_FILES:
+        generated_file = generated / filename
+        committed_file = committed / filename
+        if not committed_file.is_file() or not generated_file.is_file():
+            return False
+        if _sha256_file(generated_file) != _sha256_file(committed_file):
+            return False
+    if not (committed / "source").is_dir() or not (generated / "source").is_dir():
+        return False
+    return _file_tree_sha256(generated / "source") == _file_tree_sha256(committed / "source")
+
+
+def _replace_output_dir(out_dir: Path, target_dir: Path) -> Path | None:
     staging_dir = Path(tempfile.mkdtemp(prefix=".mosaic-output.tmp-", dir=target_dir.parent))
     backup_dir: Path | None = None
     try:
@@ -123,9 +147,7 @@ def _replace_output_dir(out_dir: Path, target_dir: Path) -> None:
         shutil.copytree(out_dir / "source", staging_dir / "source")
 
         if target_dir.exists():
-            backup_dir = Path(
-                tempfile.mkdtemp(prefix=".mosaic-output.bak-", dir=target_dir.parent)
-            )
+            backup_dir = Path(tempfile.mkdtemp(prefix=".mosaic-output.bak-", dir=target_dir.parent))
             backup_dir.rmdir()
             target_dir.rename(backup_dir)
 
@@ -135,9 +157,18 @@ def _replace_output_dir(out_dir: Path, target_dir: Path) -> None:
             backup_dir.rename(target_dir)
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise
-    else:
-        if backup_dir is not None and backup_dir.exists():
-            shutil.rmtree(backup_dir)
+    return backup_dir
+
+
+def _discard_backup_dir(backup_dir: Path | None) -> None:
+    if backup_dir is not None and backup_dir.exists():
+        shutil.rmtree(backup_dir)
+
+
+def _restore_output_from_backup(backup_dir: Path, target_dir: Path) -> None:
+    if target_dir.exists():
+        shutil.rmtree(target_dir)
+    backup_dir.rename(target_dir)
 
 
 def _producer_pin(pins_data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -301,8 +332,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     overrides = dict(args.commit or [])
-    if _apply_commit_overrides(pins_data, overrides):
-        _write_pins(PINS_PATH, pins_data)
+    pins_mutated = _apply_commit_overrides(pins_data, overrides)
 
     old_hash = str(pins_data["store_sha256"])
 
@@ -318,17 +348,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 tmp_root=tmp_root,
             )
             new_hash = _sha256_file(out_dir / "render-store.json")
-            committed_matches = (
-                (OUTPUT_DIR / "render-store.json").is_file()
-                and _sha256_file(OUTPUT_DIR / "render-store.json") == new_hash
-            )
-            if new_hash == old_hash and committed_matches:
+            if new_hash == old_hash and _output_matches_committed(out_dir, OUTPUT_DIR):
                 print("unchanged mosaic-output")
+                if pins_mutated:
+                    _write_pins(PINS_PATH, pins_data)
                 return 0
 
-            _replace_output_dir(out_dir, OUTPUT_DIR)
-            pins_data["store_sha256"] = new_hash
-            _write_pins(PINS_PATH, pins_data)
+            backup_dir = _replace_output_dir(out_dir, OUTPUT_DIR)
+            try:
+                pins_data["store_sha256"] = new_hash
+                _write_pins(PINS_PATH, pins_data)
+            except BaseException:
+                if backup_dir is not None:
+                    _restore_output_from_backup(backup_dir, OUTPUT_DIR)
+                raise
+            _discard_backup_dir(backup_dir)
             print(f"updated mosaic-output {old_hash} -> {new_hash}")
             return 0
     except StepError as exc:
