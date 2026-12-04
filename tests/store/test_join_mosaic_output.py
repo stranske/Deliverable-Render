@@ -130,10 +130,9 @@ def test_committed_store_matches_its_pin_and_join_is_declared() -> None:
         assert _sha256_file(file_path) == source_id
 
     joins_doc = json.loads(JOINS_PATH.read_text(encoding="utf-8"))
-    joins = joins_doc.get("joins", [])
+    joins = [join for join in joins_doc.get("joins", []) if join.get("id") == "J3"]
     assert len(joins) == 1
     join = joins[0]
-    assert join["id"] == "J3"
     assert join["stage"] == "fixtures"
     assert join["upstream"] == "stranske/Manager-Mosaic"
 

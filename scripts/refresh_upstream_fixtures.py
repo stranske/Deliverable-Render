@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Refresh committed Manager-Mosaic mosaic-output from pinned producer and importer commits."""
+"""Refresh committed Manager-Mosaic output from pinned producer and importer commits.
+
+Refreshes the reference-run set (top level of PINS.json) into mosaic-output/ and, when
+present, the ``real_documents`` set into mosaic-output-real-documents/.
+"""
 
 from __future__ import annotations
 
@@ -35,6 +39,8 @@ GIT_REPO_ENV_VARS: tuple[str, ...] = (
 )
 
 PIN_NAMES = frozenset({"importer", "doc-lineage", "inv-man-intake"})
+REAL_DOCUMENTS_KEY = "real_documents"
+REAL_DOCUMENTS_OUTPUT_NAME = "mosaic-output-real-documents"
 
 
 class StepError(RuntimeError):
@@ -193,6 +199,27 @@ def _apply_commit_overrides(pins_data: dict[str, Any], overrides: dict[str, str]
     return changed
 
 
+def _pin_sets(pins_data: dict[str, Any]) -> list[tuple[str, dict[str, Any], Path]]:
+    """Return (label, pin set, committed output folder) for each pinned set.
+
+    The top level of PINS.json is the reference-run set. An optional
+    ``real_documents`` object with the same shape pins the producers' real-document
+    runs. Both sets use the same pin names, so one ``--commit NAME=SHA`` moves both.
+    The real-document folder is derived from OUTPUT_DIR at call time.
+    """
+    sets: list[tuple[str, dict[str, Any], Path]] = [(OUTPUT_DIR.name, pins_data, OUTPUT_DIR)]
+    real_documents = pins_data.get(REAL_DOCUMENTS_KEY)
+    if real_documents is not None:
+        sets.append(
+            (
+                REAL_DOCUMENTS_OUTPUT_NAME,
+                real_documents,
+                OUTPUT_DIR.parent / REAL_DOCUMENTS_OUTPUT_NAME,
+            )
+        )
+    return sets
+
+
 def _expand_command(
     command_template: Sequence[str],
     *,
@@ -309,7 +336,10 @@ def _parse_commit_override(value: str) -> tuple[str, str]:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Regenerate tests/fixtures/upstream/mosaic-output from PINS.json."
+        description=(
+            "Regenerate tests/fixtures/upstream/mosaic-output (and "
+            "mosaic-output-real-documents, when PINS.json has real_documents) from PINS.json."
+        )
     )
     parser.add_argument(
         "--commit",
@@ -332,40 +362,67 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     overrides = dict(args.commit or [])
-    pins_mutated = _apply_commit_overrides(pins_data, overrides)
-
-    old_hash = str(pins_data["store_sha256"])
+    pin_sets = _pin_sets(pins_data)
+    pins_mutated = False
+    for _label, set_data, _target_dir in pin_sets:
+        if _apply_commit_overrides(set_data, overrides):
+            pins_mutated = True
 
     try:
         with tempfile.TemporaryDirectory(prefix="deliverable-render-upstream-") as tmp_root_str:
             tmp_root = Path(tmp_root_str)
-            run_dirs: dict[str, Path] = {}
-            for pin in pins_data.get("producers", []):
-                run_dirs[str(pin["name"])] = _refresh_producer(pin, tmp_root)
-            out_dir = _refresh_importer(
-                pins_data["importer"],
-                run_dirs=run_dirs,
-                tmp_root=tmp_root,
-            )
-            new_hash = _sha256_file(out_dir / "render-store.json")
-            if new_hash == old_hash and _output_matches_committed(out_dir, OUTPUT_DIR):
-                print("unchanged mosaic-output")
-                if pins_mutated:
-                    _write_pins(PINS_PATH, pins_data)
-                return 0
+            # Run every set before touching the committed tree, so a failed step in
+            # either set leaves both output folders and PINS.json as they were.
+            generated: list[tuple[str, dict[str, Any], Path, Path]] = []
+            for label, set_data, target_dir in pin_sets:
+                set_root = tmp_root / label
+                set_root.mkdir()
+                run_dirs: dict[str, Path] = {}
+                for pin in set_data.get("producers", []):
+                    run_dirs[str(pin["name"])] = _refresh_producer(pin, set_root)
+                out_dir = _refresh_importer(
+                    set_data["importer"],
+                    run_dirs=run_dirs,
+                    tmp_root=set_root,
+                )
+                generated.append((label, set_data, target_dir, out_dir))
 
-            backup_dir = _replace_output_dir(out_dir, OUTPUT_DIR)
+            messages: list[str] = []
+            replaced: list[tuple[Path, Path | None]] = []
             try:
-                pins_data["store_sha256"] = new_hash
-                _write_pins(PINS_PATH, pins_data)
-            except BaseException:
-                if backup_dir is not None:
-                    _restore_output_from_backup(backup_dir, OUTPUT_DIR)
-                elif OUTPUT_DIR.exists():
-                    shutil.rmtree(OUTPUT_DIR)
+                for label, set_data, target_dir, out_dir in generated:
+                    old_hash = str(set_data.get("store_sha256", ""))
+                    new_hash = _sha256_file(out_dir / "render-store.json")
+                    if new_hash == old_hash and _output_matches_committed(out_dir, target_dir):
+                        messages.append(f"unchanged {label}")
+                        continue
+                    backup_dir = _replace_output_dir(out_dir, target_dir)
+                    replaced.append((target_dir, backup_dir))
+                    set_data["store_sha256"] = new_hash
+                    messages.append(f"updated {label} {old_hash} -> {new_hash}")
+                if replaced or pins_mutated:
+                    _write_pins(PINS_PATH, pins_data)
+            except BaseException as exc:
+                # Attempt every restoration even if one fails, keep the backup of any
+                # folder that could not be restored, and re-raise the initiating error.
+                for target_dir, backup_dir in reversed(replaced):
+                    try:
+                        if backup_dir is not None:
+                            _restore_output_from_backup(backup_dir, target_dir)
+                        elif target_dir.exists():
+                            shutil.rmtree(target_dir)
+                    except Exception as restore_exc:  # noqa: BLE001 - keep rolling back
+                        kept = (
+                            f"; its previous contents are kept at {backup_dir}"
+                            if backup_dir is not None and backup_dir.exists()
+                            else ""
+                        )
+                        exc.add_note(f"rollback of {target_dir} failed: {restore_exc!r}{kept}")
                 raise
-            _discard_backup_dir(backup_dir)
-            print(f"updated mosaic-output {old_hash} -> {new_hash}")
+            for _target_dir, backup_dir in replaced:
+                _discard_backup_dir(backup_dir)
+            for message in messages:
+                print(message)
             return 0
     except StepError as exc:
         print(f"failed command: {shlex.join(exc.command)}", file=sys.stderr)
