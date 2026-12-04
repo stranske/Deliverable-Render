@@ -175,3 +175,77 @@ def test_pin_write_failure_removes_output_when_target_was_absent(refresh_ctx) ->
     assert not output_dir.exists()
     pins = json.loads(pins_path.read_text(encoding="utf-8"))
     assert pins == json.loads(COMMITTED_UPSTREAM.joinpath("PINS.json").read_text(encoding="utf-8"))
+
+
+REAL_SET_NAME = "mosaic-output-real-documents"
+
+
+def _producer(pin_set: dict, name: str) -> dict:
+    return next(pin for pin in pin_set["producers"] if pin["name"] == name)
+
+
+def test_commit_override_moves_both_pin_sets(
+    refresh_ctx, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mod, pins_path, output_dir = refresh_ctx
+    new_commit = "2222222222222222222222222222222222222222"
+    seen: list[tuple[str, str, str]] = []
+
+    def fake_producer(pin, tmp_root: Path) -> Path:
+        seen.append((tmp_root.name, pin["name"], pin["commit"]))
+        run_dir = tmp_root / f"{pin['name']}-run"
+        run_dir.mkdir()
+        return run_dir
+
+    def fake_importer(importer, *, run_dirs, tmp_root: Path) -> Path:
+        out_dir = tmp_root / "mosaic-output"
+        committed = (
+            output_dir if tmp_root.name == output_dir.name else output_dir.parent / REAL_SET_NAME
+        )
+        shutil.copytree(committed, out_dir)
+        return out_dir
+
+    with (
+        patch.object(mod, "_refresh_producer", side_effect=fake_producer),
+        patch.object(mod, "_refresh_importer", side_effect=fake_importer),
+    ):
+        exit_code = mod.main(["--commit", f"doc-lineage={new_commit}"])
+
+    assert exit_code == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["unchanged mosaic-output", f"unchanged {REAL_SET_NAME}"]
+    assert ("mosaic-output", "doc-lineage", new_commit) in seen
+    assert (REAL_SET_NAME, "doc-lineage", new_commit) in seen
+    pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    assert _producer(pins, "doc-lineage")["commit"] == new_commit
+    assert _producer(pins["real_documents"], "doc-lineage")["commit"] == new_commit
+
+
+def test_failure_in_real_document_set_changes_nothing(refresh_ctx) -> None:
+    mod, pins_path, output_dir = refresh_ctx
+    before_pins = _pins_snapshot(pins_path)
+    before_store = (output_dir / "render-store.json").read_bytes()
+
+    def fake_producer(pin, tmp_root: Path) -> Path:
+        if tmp_root.name == REAL_SET_NAME:
+            raise mod.StepError(["bash", "scripts/emit_real_document_run.sh"], "simulated failure")
+        run_dir = tmp_root / f"{pin['name']}-run"
+        run_dir.mkdir()
+        return run_dir
+
+    def fake_importer(importer, *, run_dirs, tmp_root: Path) -> Path:
+        out_dir = tmp_root / "mosaic-output"
+        shutil.copytree(COMMITTED_OUTPUT, out_dir)
+        store_path = out_dir / "render-store.json"
+        store_path.write_bytes(store_path.read_bytes() + b" ")
+        return out_dir
+
+    with (
+        patch.object(mod, "_refresh_producer", side_effect=fake_producer),
+        patch.object(mod, "_refresh_importer", side_effect=fake_importer),
+    ):
+        exit_code = mod.main([])
+
+    assert exit_code == 1
+    assert _pins_snapshot(pins_path) == before_pins
+    assert (output_dir / "render-store.json").read_bytes() == before_store

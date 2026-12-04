@@ -36,5 +36,45 @@
       "repo": "stranske/Inv-Man-Intake"
     }
   ],
+  "real_documents": {
+    "importer": {
+      "command": [
+        "mosaic-import",
+        "{run:doc-lineage}",
+        "{run:inv-man-intake}",
+        "--output",
+        "{output}"
+      ],
+      "commit": "489bb845e32a2fc44a58392c4c3b34a321f69d18",
+      "repo": "stranske/Manager-Mosaic"
+    },
+    "producers": [
+      {
+        "command": [
+          "bash",
+          "scripts/emit_real_document_run.sh",
+          "{output}"
+        ],
+        "commit": "f1988db038b0151eb9c57f925ccfd60eacb2d571",
+        "extras": [],
+        "name": "doc-lineage",
+        "repo": "stranske/Doc-Lineage"
+      },
+      {
+        "command": [
+          "bash",
+          "scripts/emit_real_document_run.sh",
+          "{output}"
+        ],
+        "commit": "7549a96475df1173108b334bbc3553c127ae7465",
+        "extras": [
+          "extraction-doc-lineage"
+        ],
+        "name": "inv-man-intake",
+        "repo": "stranske/Inv-Man-Intake"
+      }
+    ],
+    "store_sha256": "49c69041a4747826eb4426c6b6a76fd8d4e1023cd2d42462258f40d5f68eb217"
+  },
   "store_sha256": "893f305d8d0361acb66f1b460c52f59eb918e4fefb78c1ce8e38de885efde4b4"
 }
