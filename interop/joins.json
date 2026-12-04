@@ -5,6 +5,12 @@
       "stage": "fixtures",
       "upstream": "stranske/Manager-Mosaic",
       "test": "tests/store/test_join_mosaic_output.py::test_committed_store_renders_a_link_to_each_source_page"
+    },
+    {
+      "id": "J3R",
+      "stage": "real_documents",
+      "upstream": "stranske/Manager-Mosaic",
+      "test": "tests/store/test_join_real_documents.py::test_real_document_store_links_each_memo_at_its_fee_page"
     }
   ]
 }

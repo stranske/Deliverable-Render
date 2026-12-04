@@ -131,9 +131,9 @@ def test_committed_store_matches_its_pin_and_join_is_declared() -> None:
 
     joins_doc = json.loads(JOINS_PATH.read_text(encoding="utf-8"))
     joins = joins_doc.get("joins", [])
-    assert len(joins) == 1
-    join = joins[0]
-    assert join["id"] == "J3"
+    j3_joins = [j for j in joins if j["id"] == "J3"]
+    assert len(j3_joins) == 1
+    join = j3_joins[0]
     assert join["stage"] == "fixtures"
     assert join["upstream"] == "stranske/Manager-Mosaic"
 

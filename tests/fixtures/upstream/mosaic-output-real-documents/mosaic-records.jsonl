@@ -1,0 +1,2 @@
+{"id": "1", "type": "record", "data": {"entry_id": "fees.management_fee_rate", "q": "2024-06-30", "producer": "stranske/Doc-Lineage"}}
+{"id": "2", "type": "record", "data": {"entry_id": "fees.management_fee_rate", "q": "2026-03-04", "producer": "stranske/Inv-Man-Intake"}}
