@@ -249,3 +249,49 @@ def test_failure_in_real_document_set_changes_nothing(refresh_ctx) -> None:
     assert exit_code == 1
     assert _pins_snapshot(pins_path) == before_pins
     assert (output_dir / "render-store.json").read_bytes() == before_store
+
+
+def test_failed_restoration_does_not_stop_rollback(refresh_ctx) -> None:
+    mod, pins_path, output_dir = refresh_ctx
+    before_pins = _pins_snapshot(pins_path)
+    before_store = (output_dir / "render-store.json").read_bytes()
+    restore = mod._restore_output_from_backup
+
+    def fake_producer(pin, tmp_root: Path) -> Path:
+        run_dir = tmp_root / f"{pin['name']}-run"
+        run_dir.mkdir()
+        return run_dir
+
+    def fake_importer(importer, *, run_dirs, tmp_root: Path) -> Path:
+        out_dir = tmp_root / "mosaic-output"
+        shutil.copytree(COMMITTED_OUTPUT, out_dir)
+        store_path = out_dir / "render-store.json"
+        store_path.write_bytes(store_path.read_bytes() + b" ")
+        return out_dir
+
+    def failing_write_pins(pins_path_arg: Path, data: dict) -> None:
+        raise OSError("simulated pin write failure")
+
+    def restore_except_real_set(backup_dir: Path, target_dir: Path) -> None:
+        if target_dir.name == REAL_SET_NAME:
+            raise OSError("simulated restore failure")
+        restore(backup_dir, target_dir)
+
+    with (
+        patch.object(mod, "_refresh_producer", side_effect=fake_producer),
+        patch.object(mod, "_refresh_importer", side_effect=fake_importer),
+        patch.object(mod, "_write_pins", side_effect=failing_write_pins),
+        patch.object(mod, "_restore_output_from_backup", side_effect=restore_except_real_set),
+        pytest.raises(OSError, match="simulated pin write failure") as raised,
+    ):
+        mod.main([])
+
+    # The reference folder is restored although the real-document restore failed first.
+    assert (output_dir / "render-store.json").read_bytes() == before_store
+    assert _pins_snapshot(pins_path) == before_pins
+    notes = getattr(raised.value, "__notes__", [])
+    assert len(notes) == 1
+    assert REAL_SET_NAME in notes[0]
+    assert "previous contents are kept at" in notes[0]
+    kept_at = Path(notes[0].rsplit("kept at ", 1)[1])
+    assert (kept_at / "render-store.json").is_file()

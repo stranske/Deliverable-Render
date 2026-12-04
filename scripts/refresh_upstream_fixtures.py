@@ -402,12 +402,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                     messages.append(f"updated {label} {old_hash} -> {new_hash}")
                 if replaced or pins_mutated:
                     _write_pins(PINS_PATH, pins_data)
-            except BaseException:
+            except BaseException as exc:
+                # Attempt every restoration even if one fails, keep the backup of any
+                # folder that could not be restored, and re-raise the initiating error.
                 for target_dir, backup_dir in reversed(replaced):
-                    if backup_dir is not None:
-                        _restore_output_from_backup(backup_dir, target_dir)
-                    elif target_dir.exists():
-                        shutil.rmtree(target_dir)
+                    try:
+                        if backup_dir is not None:
+                            _restore_output_from_backup(backup_dir, target_dir)
+                        elif target_dir.exists():
+                            shutil.rmtree(target_dir)
+                    except Exception as restore_exc:  # noqa: BLE001 - keep rolling back
+                        kept = (
+                            f"; its previous contents are kept at {backup_dir}"
+                            if backup_dir is not None and backup_dir.exists()
+                            else ""
+                        )
+                        exc.add_note(f"rollback of {target_dir} failed: {restore_exc!r}{kept}")
                 raise
             for _target_dir, backup_dir in replaced:
                 _discard_backup_dir(backup_dir)
