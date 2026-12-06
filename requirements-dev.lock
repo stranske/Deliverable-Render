@@ -14,7 +14,7 @@ coverage==7.18.0
     # via pytest-cov
 iniconfig==2.3.0
     # via pytest
-jsonschema==4.22.0
+jsonschema==4.26.0
     # via deliverable-render (pyproject.toml)
 jsonschema-specifications==2025.9.1
     # via jsonschema
@@ -55,13 +55,13 @@ pytest==9.2.0
     #   pytest-cov
 pytest-cov==7.1.0
     # via deliverable-render (pyproject.toml)
-python-docx==1.1.2
+python-docx==1.2.0
     # via deliverable-render (pyproject.toml)
 python-pptx==1.0.2
     # via deliverable-render (pyproject.toml)
 pytokens==0.4.1
     # via black
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via deliverable-render (pyproject.toml)
 referencing==0.37.0
     # via
@@ -80,7 +80,7 @@ typing-extensions==4.15.0
     #   mypy
     #   python-docx
     #   python-pptx
-wheel==0.47.0
+wheel==0.48.0
     # via deliverable-render (pyproject.toml)
 xlsxwriter==3.2.9
     # via python-pptx
