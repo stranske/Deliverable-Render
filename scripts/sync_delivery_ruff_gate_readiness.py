@@ -1,4 +1,4 @@
-"""Read-only checks for issue #200: sync branch Gate prerequisite after PR #198."""
+"""Read-only checks for issues #200/#203: sync branch Gate evidence after PR #198."""
 
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ GITHUB_API = "https://api.github.com"
 DEFAULT_REPO = "stranske/Deliverable-Render"
 DEFAULT_SYNC_BRANCH = "sync/workflows-delivery"
 DEFAULT_SYNC_PR_NUMBER = 196
+# Open unattributed follow-up issue for sync PR #196 (checked when issue state is open).
+DEFAULT_FOLLOWUP_ISSUE_NUMBER = 197
 GATE_WORKFLOW_FILE = "pr-00-gate.yml"
 # Merged PR #198 — Ruff per-file-ignores for Workflows-synced scripts/tools.
 DEFAULT_MAIN_FIX_SHA = "91f40e5b9d39"
@@ -60,6 +62,8 @@ class EvidenceReport:
     gate_runs: tuple[GateRunEvidence, ...]
     pr_check_conclusions: dict[str, str]
     sync_core_unattributed_summary_for_head: bool
+    followup_issue_number: int | None
+    followup_issue_unattributed_summary_for_head: bool
 
     @property
     def qualifying_gate_run(self) -> GateRunEvidence | None:
@@ -93,7 +97,9 @@ class EvidenceReport:
             return False
         if not self.summary_check_pass or not self.lint_ruff_check_pass:
             return False
-        return not self.sync_core_unattributed_summary_for_head
+        if self.sync_core_unattributed_summary_for_head:
+            return False
+        return not self.followup_issue_unattributed_summary_for_head
 
 
 def token_from_env() -> str | None:
@@ -276,6 +282,12 @@ def summary_job_conclusion(repo: str, run_id: int, *, token: str | None = None) 
     return None
 
 
+def issue_is_open(repo: str, issue_number: int, *, token: str | None = None) -> bool:
+    payload = _request_json(f"/repos/{repo}/issues/{issue_number}", token=token)
+    state = payload.get("state")
+    return isinstance(state, str) and state.lower() == "open"
+
+
 def pr_head_sha(repo: str, pr_number: int, *, token: str | None = None) -> str:
     payload = _request_json(f"/repos/{repo}/pulls/{pr_number}", token=token)
     head = payload.get("head")
@@ -370,10 +382,13 @@ def sync_core_unattributed_summary_for_head(
     head_sha: str,
     *,
     token: str | None = None,
+    comment_issue_number: int | None = None,
 ) -> bool:
+    """Return True when the latest gate-summary comment on an issue reports unattributed summary."""
+    issue_number = pr_number if comment_issue_number is None else comment_issue_number
     head_prefix = head_sha[:12].lower()
     gate_summary_comments: list[tuple[str, str]] = []
-    for comment in iter_issue_comments(repo, pr_number, token=token):
+    for comment in iter_issue_comments(repo, issue_number, token=token):
         body = comment.get("body")
         if not isinstance(body, str):
             continue
@@ -433,6 +448,7 @@ def collect_evidence(
     repo: str = DEFAULT_REPO,
     sync_branch: str = DEFAULT_SYNC_BRANCH,
     sync_pr_number: int = DEFAULT_SYNC_PR_NUMBER,
+    followup_issue_number: int = DEFAULT_FOLLOWUP_ISSUE_NUMBER,
     main_fix_sha: str = DEFAULT_MAIN_FIX_SHA,
     token: str | None = None,
     gate_run_limit: int = 3,
@@ -457,11 +473,24 @@ def collect_evidence(
         readiness.sync_head_sha,
         token=token,
     )
+    followup_checked: int | None = None
+    followup_unattributed = False
+    if issue_is_open(repo, followup_issue_number, token=token):
+        followup_checked = followup_issue_number
+        followup_unattributed = sync_core_unattributed_summary_for_head(
+            repo,
+            sync_pr_number,
+            readiness.sync_head_sha,
+            token=token,
+            comment_issue_number=followup_issue_number,
+        )
     return EvidenceReport(
         readiness=readiness,
         gate_runs=gate_runs,
         pr_check_conclusions=checks,
         sync_core_unattributed_summary_for_head=unattributed,
+        followup_issue_number=followup_checked,
+        followup_issue_unattributed_summary_for_head=followup_unattributed,
     )
 
 
@@ -493,6 +522,8 @@ def _evidence_to_json(report: EvidenceReport) -> dict[str, Any]:
         "summary_check_pass": report.summary_check_pass,
         "lint_ruff_check_pass": report.lint_ruff_check_pass,
         "sync_core_unattributed_summary_for_head": report.sync_core_unattributed_summary_for_head,
+        "followup_issue_number": report.followup_issue_number,
+        "followup_issue_unattributed_summary_for_head": report.followup_issue_unattributed_summary_for_head,
     }
 
 
@@ -505,9 +536,15 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--main-fix-sha", default=DEFAULT_MAIN_FIX_SHA)
     parser.add_argument("--pr-number", type=int, default=DEFAULT_SYNC_PR_NUMBER)
     parser.add_argument(
+        "--followup-issue",
+        type=int,
+        default=DEFAULT_FOLLOWUP_ISSUE_NUMBER,
+        help="When open, also scan this issue's comments for gate-summary findings (issue #203).",
+    )
+    parser.add_argument(
         "--evidence",
         action="store_true",
-        help="Collect Gate runs, PR checks, and sync-core comment signals (issue #200).",
+        help="Collect Gate runs, PR checks, and sync-core comment signals (issues #200/#203).",
     )
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     args = parser.parse_args(argv)
@@ -517,6 +554,7 @@ def _main(argv: list[str] | None = None) -> int:
             repo=args.repo,
             sync_branch=args.sync_branch,
             sync_pr_number=args.pr_number,
+            followup_issue_number=args.followup_issue,
             main_fix_sha=args.main_fix_sha,
             token=token,
         )
@@ -541,6 +579,11 @@ def _main(argv: list[str] | None = None) -> int:
             print(
                 "sync_core_unattributed_summary_for_head="
                 f"{evidence.sync_core_unattributed_summary_for_head}"
+            )
+            print(f"followup_issue_number={evidence.followup_issue_number}")
+            print(
+                "followup_issue_unattributed_summary_for_head="
+                f"{evidence.followup_issue_unattributed_summary_for_head}"
             )
         if not evidence.readiness.ready_for_gate_evidence:
             return 2
