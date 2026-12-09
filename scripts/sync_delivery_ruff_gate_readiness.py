@@ -6,13 +6,20 @@ import argparse
 import base64
 import json
 import os
+import re
 import sys
 import tomllib
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
+
+GATE_SUMMARY_MARKER_RE = re.compile(
+    r"<!--\s*gate-summary:\s*pr=(\d+)\s+head=([0-9a-f]{12})\s*-->",
+    re.IGNORECASE,
+)
 
 GITHUB_API = "https://api.github.com"
 DEFAULT_REPO = "stranske/Deliverable-Render"
@@ -56,9 +63,11 @@ class EvidenceReport:
 
     @property
     def qualifying_gate_run(self) -> GateRunEvidence | None:
+        sync_head = self.readiness.sync_head_sha
         for run in self.gate_runs:
             if (
-                run.fix_commit_on_head_ancestry
+                run.head_sha == sync_head
+                and run.fix_commit_on_head_ancestry
                 and run.workflow_conclusion == "success"
                 and run.summary_job_conclusion == "success"
             ):
@@ -96,6 +105,15 @@ def token_from_env() -> str | None:
 
 
 def _request_json(path: str, *, token: str | None = None) -> Any:
+    payload, _headers = _request_json_with_headers(path, token=token)
+    return payload
+
+
+def _request_json_with_headers(
+    path: str,
+    *,
+    token: str | None = None,
+) -> tuple[Any, dict[str, str]]:
     if not path.startswith("/"):
         raise ValueError("GitHub API path must start with /")
     headers = {
@@ -106,7 +124,23 @@ def _request_json(path: str, *, token: str | None = None) -> Any:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(GITHUB_API + path, headers=headers)
     with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+        response_headers = {k.lower(): v for k, v in response.headers.items()}
+        return json.load(response), response_headers
+
+
+def _next_link_path(link_header: str | None) -> str | None:
+    if not link_header:
+        return None
+    for fragment in link_header.split(","):
+        if 'rel="next"' not in fragment:
+            continue
+        match = re.search(r"<([^>]+)>", fragment)
+        if not match:
+            continue
+        url = match.group(1)
+        if url.startswith(GITHUB_API):
+            return url[len(GITHUB_API) :]
+    return None
 
 
 def ref_sha(repo: str, ref: str, *, token: str | None = None) -> str:
@@ -253,6 +287,28 @@ def pr_head_sha(repo: str, pr_number: int, *, token: str | None = None) -> str:
     return sha
 
 
+def _commit_status_conclusions(
+    repo: str,
+    head_sha: str,
+    *,
+    token: str | None = None,
+) -> dict[str, str]:
+    payload = _request_json(f"/repos/{repo}/commits/{head_sha}/status", token=token)
+    statuses = payload.get("statuses")
+    conclusions: dict[str, str] = {}
+    if not isinstance(statuses, list):
+        return conclusions
+    for status in statuses:
+        if not isinstance(status, dict):
+            continue
+        context = status.get("context")
+        state = status.get("state")
+        if not isinstance(context, str) or not isinstance(state, str):
+            continue
+        conclusions[context] = "success" if state == "success" else state
+    return conclusions
+
+
 def pr_check_conclusions(
     repo: str,
     pr_number: int,
@@ -261,19 +317,51 @@ def pr_check_conclusions(
 ) -> dict[str, str]:
     head_sha = pr_head_sha(repo, pr_number, token=token)
     path = f"/repos/{repo}/commits/{head_sha}/check-runs?per_page=100"
-    payload = _request_json(path, token=token)
+    payload, headers = _request_json_with_headers(path, token=token)
     check_runs = payload.get("check_runs")
     conclusions: dict[str, str] = {}
-    if not isinstance(check_runs, list):
-        return conclusions
-    for check in check_runs:
-        if not isinstance(check, dict):
-            continue
-        name = check.get("name")
-        conclusion = check.get("conclusion")
-        if isinstance(name, str) and isinstance(conclusion, str):
-            conclusions[name] = conclusion
+    if isinstance(check_runs, list):
+        for check in check_runs:
+            if not isinstance(check, dict):
+                continue
+            name = check.get("name")
+            conclusion = check.get("conclusion")
+            if isinstance(name, str) and isinstance(conclusion, str):
+                conclusions[name] = conclusion
+    next_path = _next_link_path(headers.get("link"))
+    while next_path:
+        payload, headers = _request_json_with_headers(next_path, token=token)
+        check_runs = payload.get("check_runs")
+        if isinstance(check_runs, list):
+            for check in check_runs:
+                if not isinstance(check, dict):
+                    continue
+                name = check.get("name")
+                conclusion = check.get("conclusion")
+                if isinstance(name, str) and isinstance(conclusion, str):
+                    conclusions[name] = conclusion
+        next_path = _next_link_path(headers.get("link"))
+    for context, conclusion in _commit_status_conclusions(repo, head_sha, token=token).items():
+        if context not in conclusions:
+            conclusions[context] = conclusion
     return conclusions
+
+
+def iter_issue_comments(
+    repo: str,
+    issue_number: int,
+    *,
+    token: str | None = None,
+) -> Iterator[dict[str, Any]]:
+    path = f"/repos/{repo}/issues/{issue_number}/comments?per_page=100"
+    while path:
+        payload, headers = _request_json_with_headers(path, token=token)
+        if not isinstance(payload, list):
+            return
+        for comment in payload:
+            if isinstance(comment, dict):
+                yield comment
+        path = _next_link_path(headers.get("link"))
 
 
 def sync_core_unattributed_summary_for_head(
@@ -283,22 +371,26 @@ def sync_core_unattributed_summary_for_head(
     *,
     token: str | None = None,
 ) -> bool:
-    payload = _request_json(f"/repos/{repo}/issues/{pr_number}/comments", token=token)
-    if not isinstance(payload, list):
-        return False
     head_prefix = head_sha[:12].lower()
-    for comment in payload:
-        if not isinstance(comment, dict):
-            continue
+    gate_summary_comments: list[tuple[str, str]] = []
+    for comment in iter_issue_comments(repo, pr_number, token=token):
         body = comment.get("body")
         if not isinstance(body, str):
             continue
-        lowered = body.lower()
-        if head_prefix not in lowered:
+        match = GATE_SUMMARY_MARKER_RE.search(body)
+        if match is None:
             continue
-        if "unattributed" in lowered and "summary" in lowered:
-            return True
-    return False
+        if int(match.group(1)) != pr_number:
+            continue
+        if match.group(2).lower() != head_prefix:
+            continue
+        updated = comment.get("updated_at") or comment.get("created_at") or ""
+        gate_summary_comments.append((str(updated), body))
+    if not gate_summary_comments:
+        return False
+    gate_summary_comments.sort(key=lambda item: item[0], reverse=True)
+    latest = gate_summary_comments[0][1].lower()
+    return "unattributed" in latest and "summary" in latest
 
 
 def collect_gate_run_evidence(
