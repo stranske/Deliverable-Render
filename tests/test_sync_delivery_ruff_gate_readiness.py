@@ -149,6 +149,26 @@ def test_evidence_acceptance_not_met_when_readiness_blocks() -> None:
     assert evidence.acceptance_met is False
 
 
+def test_main_evidence_exit_one_when_ready_but_acceptance_incomplete() -> None:
+    ready = _ready_readiness()
+    with patch.object(
+        readiness,
+        "collect_evidence",
+        return_value=readiness.EvidenceReport(
+            readiness=ready,
+            gate_runs=(),
+            pr_check_conclusions={
+                "summary": "failure",
+                "python ci / lint-ruff": "success",
+            },
+            sync_core_unattributed_summary_for_head=False,
+            **_no_followup_comment_fields(),
+        ),
+    ):
+        code = readiness._main(["--evidence", "--json"])
+    assert code == 1
+
+
 def test_main_evidence_exit_blocked_when_not_ready() -> None:
     blocked = readiness.ReadinessReport(
         repo="o/r",
@@ -331,6 +351,31 @@ def test_qualifying_gate_run_rejects_stale_head_sha() -> None:
                 workflow_conclusion="success",
                 summary_job_conclusion="success",
                 fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.qualifying_gate_run is None
+    assert evidence.acceptance_met is False
+
+
+def test_qualifying_gate_run_rejects_sync_head_without_fix_ancestry() -> None:
+    """Regression: historical green Gate on current head before re-seal must not qualify."""
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=46963114056,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=False,
             ),
         ),
         pr_check_conclusions={
