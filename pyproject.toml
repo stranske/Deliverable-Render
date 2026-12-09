@@ -44,7 +44,7 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.17.6",
     "mypy==2.4.1",
-    "black==26.10.1",
+    "black==26.12.0",
 ]
 
 [project.urls]
@@ -93,6 +93,14 @@ select = [
 ignore = [
     "E501",  # line too long (handled by formatter)
 ]
+
+# Workflows-synced automation under scripts/ and tools/ uses compressed exception
+# tuple aliases (for example `_jsonValu_ERRORS`) that are valid Python but not
+# PEP 8 global names; Gate runs Ruff on the whole tree when this repo declares
+# an explicit rule selection.
+[tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["N806", "N816"]
+"tools/**" = ["N806", "N816"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["deliverable_render", "tools"]

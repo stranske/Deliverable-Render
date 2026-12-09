@@ -1,0 +1,721 @@
+"""Tests for sync branch Gate readiness checks (issues #200/#203)."""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import pytest
+import scripts.sync_delivery_ruff_gate_readiness as readiness
+
+SAMPLE_PYPROJECT = b"""
+[tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["N806", "N816"]
+"tools/**" = ["N806", "N816"]
+"""
+
+
+def _no_followup_comment_fields() -> dict[str, object]:
+    return {
+        "followup_issue_number": None,
+        "followup_issue_unattributed_summary_for_head": False,
+    }
+
+
+def test_fix_commit_reachable_when_compare_ahead() -> None:
+    with patch.object(readiness, "compare_status", return_value="ahead"):
+        ok, status = readiness.fix_commit_reachable_from_head("o/r", "abc", "def")
+    assert ok is True
+    assert status == "ahead"
+
+
+def test_fix_commit_not_reachable_when_diverged() -> None:
+    with patch.object(readiness, "compare_status", return_value="diverged"):
+        ok, status = readiness.fix_commit_reachable_from_head("o/r", "abc", "def")
+    assert ok is False
+    assert status == "diverged"
+
+
+def test_pyproject_has_sync_ruff_ignores_parses_contents() -> None:
+    import base64
+
+    payload = {
+        "content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii"),
+    }
+
+    def fake_request(path: str, *, token: str | None = None) -> object:
+        assert "pyproject.toml" in path
+        return payload
+
+    with patch.object(readiness, "_request_json", side_effect=fake_request):
+        assert readiness.pyproject_has_sync_ruff_ignores("o/r", "sync/workflows-delivery") is True
+
+
+def test_assess_readiness_ready_when_both_checks_pass() -> None:
+    with (
+        patch.object(readiness, "ref_sha", return_value="headsha"),
+        patch.object(
+            readiness,
+            "fix_commit_reachable_from_head",
+            return_value=(True, "ahead"),
+        ),
+        patch.object(readiness, "pyproject_has_sync_ruff_ignores", return_value=True),
+    ):
+        report = readiness.assess_readiness(repo="o/r")
+    assert report.ready_for_gate_evidence is True
+
+
+def test_check_name_matchers() -> None:
+    assert readiness._is_summary_check_name("summary") is True
+    assert readiness._is_summary_check_name("python ci / summary") is True
+    assert readiness._is_summary_check_name("python ci / logs summary") is False
+    assert readiness._is_lint_ruff_check_name("python ci / lint-ruff") is True
+
+
+def test_check_passes_requires_success() -> None:
+    conclusions = {
+        "summary": "failure",
+        "python ci / lint-ruff": "success",
+    }
+    assert readiness._check_passes(conclusions, readiness._is_summary_check_name) is False
+    assert readiness._check_passes(conclusions, readiness._is_lint_ruff_check_name) is True
+
+
+def test_sync_core_unattributed_detects_matching_comment() -> None:
+    head = "abcdef1234567890deadbeefcafebabe"
+    comments = [
+        {
+            "body": (
+                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
+                "unattributed summary finding on gate"
+            ),
+            "updated_at": "2026-01-02T00:00:00Z",
+        },
+    ]
+
+    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
+        assert issue_number == 196
+        yield from comments
+
+    with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
+        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
+    assert found is True
+
+
+def test_sync_core_ignores_stale_gate_summary_for_same_pr() -> None:
+    head = "abcdef1234567890deadbeefcafebabe"
+    comments = [
+        {
+            "body": (
+                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
+                "unattributed summary finding on gate"
+            ),
+            "updated_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "body": (
+                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
+                "## Automated Status Summary\nAll checks green."
+            ),
+            "updated_at": "2026-01-02T00:00:00Z",
+        },
+    ]
+
+    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
+        yield from comments
+
+    with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
+        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
+    assert found is False
+
+
+def test_evidence_acceptance_not_met_when_readiness_blocks() -> None:
+    blocked = readiness.ReadinessReport(
+        repo="o/r",
+        sync_branch="sync/workflows-delivery",
+        sync_head_sha="a" * 40,
+        main_fix_sha="91f40e5b9d39",
+        fix_commit_reachable=False,
+        pyproject_has_per_file_ignores=False,
+        compare_status="diverged",
+    )
+    evidence = readiness.EvidenceReport(
+        readiness=blocked,
+        gate_runs=(),
+        pr_check_conclusions={},
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.acceptance_met is False
+
+
+def test_main_evidence_exit_one_when_ready_but_acceptance_incomplete() -> None:
+    ready = _ready_readiness()
+    with patch.object(
+        readiness,
+        "collect_evidence",
+        return_value=readiness.EvidenceReport(
+            readiness=ready,
+            gate_runs=(),
+            pr_check_conclusions={
+                "summary": "failure",
+                "python ci / lint-ruff": "success",
+            },
+            sync_core_unattributed_summary_for_head=False,
+            **_no_followup_comment_fields(),
+        ),
+    ):
+        code = readiness._main(["--evidence", "--json"])
+    assert code == 1
+
+
+def test_main_evidence_exit_blocked_when_not_ready() -> None:
+    blocked = readiness.ReadinessReport(
+        repo="o/r",
+        sync_branch="sync/workflows-delivery",
+        sync_head_sha="a" * 40,
+        main_fix_sha="91f40e5b9d39",
+        fix_commit_reachable=False,
+        pyproject_has_per_file_ignores=False,
+        compare_status="diverged",
+    )
+    with patch.object(
+        readiness,
+        "collect_evidence",
+        return_value=readiness.EvidenceReport(
+            readiness=blocked,
+            gate_runs=(),
+            pr_check_conclusions={},
+            sync_core_unattributed_summary_for_head=False,
+            **_no_followup_comment_fields(),
+        ),
+    ):
+        code = readiness._main(["--evidence", "--json"])
+    assert code == 2
+
+
+def test_main_json_exit_code_not_ready(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(
+        readiness,
+        "assess_readiness",
+        return_value=readiness.ReadinessReport(
+            repo="o/r",
+            sync_branch="sync/workflows-delivery",
+            sync_head_sha="a" * 40,
+            main_fix_sha="91f40e5b9d39",
+            fix_commit_reachable=False,
+            pyproject_has_per_file_ignores=False,
+            compare_status="diverged",
+        ),
+    ):
+        code = readiness._main(["--json"])
+    assert code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ready"] is False
+    assert payload["compare_status"] == "diverged"
+
+
+def test_next_link_path_parses_github_pagination_header() -> None:
+    link = (
+        '<https://api.github.com/repos/o/r/issues/1/comments?per_page=100&page=2>; rel="next", '
+        '<https://api.github.com/repos/o/r/issues/1/comments?per_page=100&page=5>; rel="last"'
+    )
+    assert readiness._next_link_path(link) == "/repos/o/r/issues/1/comments?per_page=100&page=2"
+    assert readiness._next_link_path(None) is None
+
+
+def test_token_from_env_prefers_gh_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert readiness.token_from_env() is None
+    monkeypatch.setenv("GITHUB_TOKEN", "github-token")
+    assert readiness.token_from_env() == "github-token"
+    monkeypatch.setenv("GH_TOKEN", "gh-token")
+    assert readiness.token_from_env() == "gh-token"
+
+
+def test_issue_is_open_reflects_github_issue_state() -> None:
+    with patch.object(readiness, "_request_json", return_value={"state": "open"}):
+        assert readiness.issue_is_open("o/r", 197) is True
+    with patch.object(readiness, "_request_json", return_value={"state": "closed"}):
+        assert readiness.issue_is_open("o/r", 197) is False
+
+
+def test_evidence_blocks_when_pr196_sync_core_reports_unattributed() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=4,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=True,
+        followup_issue_number=None,
+        followup_issue_unattributed_summary_for_head=False,
+    )
+    assert evidence.acceptance_met is False
+
+
+def test_sync_core_ignores_gate_summary_with_wrong_pr_or_head() -> None:
+    head = "abcdef1234567890deadbeefcafebabe"
+    comments = [
+        {
+            "body": f"<!-- gate-summary: pr=999 head={head[:12]} -->\nunattributed summary",
+            "updated_at": "2026-01-02T00:00:00Z",
+        },
+        {
+            "body": "<!-- gate-summary: pr=196 head=000000000000 -->\nunattributed summary",
+            "updated_at": "2026-01-03T00:00:00Z",
+        },
+    ]
+
+    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
+        yield from comments
+
+    with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
+        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
+    assert found is False
+
+
+def _ready_readiness() -> readiness.ReadinessReport:
+    return readiness.ReadinessReport(
+        repo="o/r",
+        sync_branch="sync/workflows-delivery",
+        sync_head_sha="a" * 40,
+        main_fix_sha="91f40e5b9d39",
+        fix_commit_reachable=True,
+        pyproject_has_per_file_ignores=True,
+        compare_status="ahead",
+    )
+
+
+def test_summary_check_pass_ignores_logs_summary_when_gate_summary_fails() -> None:
+    evidence = readiness.EvidenceReport(
+        readiness=_ready_readiness(),
+        gate_runs=(),
+        pr_check_conclusions={
+            "summary": "failure",
+            "python ci / logs summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.summary_check_pass is False
+    assert evidence.acceptance_met is False
+
+
+def test_evidence_acceptance_met_when_gate_and_checks_green() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=9,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        followup_issue_number=197,
+        followup_issue_unattributed_summary_for_head=False,
+    )
+    assert evidence.qualifying_gate_run is not None
+    assert evidence.qualifying_gate_run.run_id == 9
+    assert evidence.acceptance_met is True
+
+
+def test_qualifying_gate_run_rejects_stale_head_sha() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=1,
+                head_sha="b" * 40,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.qualifying_gate_run is None
+    assert evidence.acceptance_met is False
+
+
+def test_qualifying_gate_run_rejects_sync_head_without_fix_ancestry() -> None:
+    """Regression: historical green Gate on current head before re-seal must not qualify."""
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=46963114056,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=False,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.qualifying_gate_run is None
+    assert evidence.acceptance_met is False
+
+
+def test_evidence_acceptance_not_met_when_summary_check_missing() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=1,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={"python ci / lint-ruff": "success"},
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.acceptance_met is False
+
+
+def test_evidence_blocks_when_followup_issue_reports_unattributed() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=2,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        followup_issue_number=197,
+        followup_issue_unattributed_summary_for_head=True,
+    )
+    assert evidence.acceptance_met is False
+
+
+def test_collect_gate_run_evidence_skips_incomplete_runs() -> None:
+    runs_payload = [
+        {"id": 1, "head_sha": "c" * 40, "conclusion": "success"},
+        {"id": "bad", "head_sha": "d" * 40, "conclusion": "success"},
+    ]
+
+    def fake_request(path: str, *, token: str | None = None) -> object:
+        if "/actions/workflows/" in path and "/runs" in path:
+            return {"workflow_runs": runs_payload}
+        if "/jobs" in path:
+            return {"jobs": [{"name": "summary", "conclusion": "success"}]}
+        raise AssertionError(f"unexpected path {path}")
+
+    with (
+        patch.object(readiness, "_request_json", side_effect=fake_request),
+        patch.object(
+            readiness,
+            "fix_commit_reachable_from_head",
+            return_value=(True, "ahead"),
+        ),
+    ):
+        evidence_runs = readiness.collect_gate_run_evidence(
+            "o/r",
+            "sync/workflows-delivery",
+            "91f40e5b9d39",
+        )
+    assert len(evidence_runs) == 1
+    assert evidence_runs[0].run_id == 1
+    assert evidence_runs[0].summary_job_conclusion == "success"
+
+
+def test_summary_job_conclusion_reads_summary_job() -> None:
+    payload = {
+        "jobs": [
+            {"name": "prepare", "conclusion": "success"},
+            {"name": "summary", "conclusion": "success"},
+            {"name": "other", "conclusion": "failure"},
+        ]
+    }
+    with patch.object(readiness, "_request_json", return_value=payload):
+        assert readiness.summary_job_conclusion("o/r", 42) == "success"
+
+
+def test_pyproject_rejects_missing_n806_on_scripts() -> None:
+    import base64
+
+    bad = b"""
+[tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["N816"]
+"tools/**" = ["N806", "N816"]
+"""
+    payload = {"content": base64.b64encode(bad).decode("ascii")}
+
+    with patch.object(readiness, "_request_json", return_value=payload):
+        assert readiness.pyproject_has_sync_ruff_ignores("o/r", "ref") is False
+
+
+def test_pr_check_conclusions_paginates_and_check_runs_win_over_status() -> None:
+    head = "f" * 40
+    page1_path = f"/repos/o/r/commits/{head}/check-runs?per_page=100"
+    page2_path = f"/repos/o/r/commits/{head}/check-runs?per_page=100&page=2"
+
+    def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        if path == page1_path:
+            return (
+                {
+                    "check_runs": [
+                        {"name": "python ci / lint-ruff", "conclusion": "success"},
+                    ]
+                },
+                {"link": f'<{readiness.GITHUB_API + page2_path}>; rel="next"'},
+            )
+        if path == page2_path:
+            return (
+                {"check_runs": [{"name": "summary", "conclusion": "success"}]},
+                {},
+            )
+        if path.endswith(f"/commits/{head}/status"):
+            return {"statuses": [{"context": "summary", "state": "failure"}]}, {}
+        raise AssertionError(path)
+
+    with (
+        patch.object(readiness, "pr_head_sha", return_value=head),
+        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
+    ):
+        conclusions = readiness.pr_check_conclusions("o/r", 196)
+    assert conclusions["summary"] == "success"
+    assert conclusions["python ci / lint-ruff"] == "success"
+
+
+def test_sync_core_unattributed_finds_gate_summary_on_later_comment_page() -> None:
+    head = "abcdef1234567890deadbeefcafebabe"
+    first_page = [{"body": "noise", "updated_at": "2026-01-01T00:00:00Z"}]
+    second_page = [
+        {
+            "body": (
+                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
+                "unattributed summary finding on gate"
+            ),
+            "updated_at": "2026-01-02T00:00:00Z",
+        }
+    ]
+    page1 = "/repos/o/r/issues/196/comments?per_page=100"
+    page2 = "/repos/o/r/issues/196/comments?per_page=100&page=2"
+    pages = {
+        page1: (first_page, {"link": f'<{readiness.GITHUB_API + page2}>; rel="next"'}),
+        page2: (second_page, {}),
+    }
+
+    def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        if path in pages:
+            body, headers = pages[path]
+            return body, headers
+        raise AssertionError(path)
+
+    with patch.object(readiness, "_request_json_with_headers", side_effect=fake_request):
+        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
+    assert found is True
+
+
+def test_pr_check_conclusions_merges_commit_status_context() -> None:
+    head = "f" * 40
+
+    def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        if path.endswith(f"/commits/{head}/check-runs?per_page=100"):
+            return {"check_runs": []}, {}
+        if path.endswith(f"/commits/{head}/status"):
+            return {"statuses": [{"context": "summary", "state": "success"}]}, {}
+        raise AssertionError(path)
+
+    with (
+        patch.object(readiness, "pr_head_sha", return_value=head),
+        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
+    ):
+        conclusions = readiness.pr_check_conclusions("o/r", 196)
+    assert conclusions["summary"] == "success"
+
+
+def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
+    ready = _ready_readiness()
+
+    def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        if path.endswith("/commits/sync%2Fworkflows-delivery"):
+            return {"sha": ready.sync_head_sha}, {}
+        if "/compare/" in path:
+            return {"status": "ahead"}, {}
+        if "pyproject.toml" in path:
+            import base64
+
+            return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
+        if "/actions/workflows/" in path:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 77,
+                        "head_sha": ready.sync_head_sha,
+                        "conclusion": "success",
+                    }
+                ]
+            }, {}
+        if "/actions/runs/77/jobs" in path:
+            return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
+        if "/pulls/196" in path:
+            return {"head": {"sha": ready.sync_head_sha}}, {}
+        if path.endswith("/issues/197"):
+            return {"state": "closed"}, {}
+        if "/check-runs" in path:
+            return {
+                "check_runs": [
+                    {"name": "summary", "conclusion": "success"},
+                    {"name": "python ci / lint-ruff", "conclusion": "success"},
+                ]
+            }, {}
+        if path.endswith("/status"):
+            return {"statuses": []}, {}
+        raise AssertionError(path)
+
+    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
+        return iter([])
+
+    with (
+        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
+        patch.object(readiness, "iter_issue_comments", side_effect=fake_iter),
+    ):
+        evidence = readiness.collect_evidence(repo="o/r", token="t")
+    assert evidence.readiness.ready_for_gate_evidence is True
+    assert evidence.summary_check_pass is True
+    assert evidence.lint_ruff_check_pass is True
+    assert evidence.qualifying_gate_run is not None
+    assert evidence.acceptance_met is True
+
+
+def test_collect_evidence_scans_followup_issue_when_open() -> None:
+    ready = _ready_readiness()
+    head = ready.sync_head_sha
+
+    def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        if path.endswith("/commits/sync%2Fworkflows-delivery"):
+            return {"sha": head}, {}
+        if "/compare/" in path:
+            return {"status": "ahead"}, {}
+        if "pyproject.toml" in path:
+            import base64
+
+            return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}, {}
+        if path.endswith("/issues/197"):
+            return {"state": "open"}, {}
+        if "/pulls/196" in path:
+            return {"head": {"sha": head}}, {}
+        if "/check-runs" in path:
+            return {
+                "check_runs": [
+                    {"name": "summary", "conclusion": "success"},
+                    {"name": "python ci / lint-ruff", "conclusion": "success"},
+                ]
+            }, {}
+        if path.endswith("/status"):
+            return {"statuses": []}, {}
+        raise AssertionError(path)
+
+    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
+        if issue_number == 196:
+            return iter([])
+        if issue_number == 197:
+            return iter(
+                [
+                    {
+                        "body": (
+                            f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
+                            "unattributed summary finding on gate"
+                        ),
+                        "updated_at": "2026-01-02T00:00:00Z",
+                    }
+                ]
+            )
+        raise AssertionError(issue_number)
+
+    with (
+        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
+        patch.object(readiness, "iter_issue_comments", side_effect=fake_iter),
+    ):
+        evidence = readiness.collect_evidence(repo="o/r", token="t")
+    assert evidence.followup_issue_number == 197
+    assert evidence.followup_issue_unattributed_summary_for_head is True
+    assert evidence.acceptance_met is False
+
+
+def test_pyproject_missing_on_ref_returns_false() -> None:
+    import urllib.error
+
+    def fake_request(path: str, *, token: str | None = None) -> object:
+        raise urllib.error.HTTPError(path, 404, "not found", hdrs=None, fp=None)
+
+    with patch.object(readiness, "_request_json", side_effect=fake_request):
+        assert readiness.pyproject_has_sync_ruff_ignores("o/r", "sync/workflows-delivery") is False
+
+
+def test_main_evidence_exit_success_when_acceptance_met() -> None:
+    ready = _ready_readiness()
+    gate_runs = (
+        readiness.GateRunEvidence(
+            run_id=3,
+            head_sha=ready.sync_head_sha,
+            workflow_conclusion="success",
+            summary_job_conclusion="success",
+            fix_commit_on_head_ancestry=True,
+        ),
+    )
+    with patch.object(
+        readiness,
+        "collect_evidence",
+        return_value=readiness.EvidenceReport(
+            readiness=ready,
+            gate_runs=gate_runs,
+            pr_check_conclusions={
+                "summary": "success",
+                "python ci / lint-ruff": "success",
+            },
+            sync_core_unattributed_summary_for_head=False,
+            **_no_followup_comment_fields(),
+        ),
+    ):
+        code = readiness._main(["--evidence", "--json"])
+    assert code == 0
