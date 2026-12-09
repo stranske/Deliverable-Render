@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
+import pytest
 import scripts.sync_delivery_ruff_gate_readiness as readiness
 
 SAMPLE_PYPROJECT = b"""
@@ -172,7 +174,7 @@ def test_main_evidence_exit_blocked_when_not_ready() -> None:
     assert code == 2
 
 
-def test_main_json_exit_code_not_ready() -> None:
+def test_main_json_exit_code_not_ready(capsys: pytest.CaptureFixture[str]) -> None:
     with patch.object(
         readiness,
         "assess_readiness",
@@ -188,7 +190,80 @@ def test_main_json_exit_code_not_ready() -> None:
     ):
         code = readiness._main(["--json"])
     assert code == 1
-    # stdout captured implicitly — smoke via assess_readiness mock only
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ready"] is False
+    assert payload["compare_status"] == "diverged"
+
+
+def test_next_link_path_parses_github_pagination_header() -> None:
+    link = (
+        '<https://api.github.com/repos/o/r/issues/1/comments?per_page=100&page=2>; rel="next", '
+        '<https://api.github.com/repos/o/r/issues/1/comments?per_page=100&page=5>; rel="last"'
+    )
+    assert readiness._next_link_path(link) == "/repos/o/r/issues/1/comments?per_page=100&page=2"
+    assert readiness._next_link_path(None) is None
+
+
+def test_token_from_env_prefers_gh_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert readiness.token_from_env() is None
+    monkeypatch.setenv("GITHUB_TOKEN", "github-token")
+    assert readiness.token_from_env() == "github-token"
+    monkeypatch.setenv("GH_TOKEN", "gh-token")
+    assert readiness.token_from_env() == "gh-token"
+
+
+def test_issue_is_open_reflects_github_issue_state() -> None:
+    with patch.object(readiness, "_request_json", return_value={"state": "open"}):
+        assert readiness.issue_is_open("o/r", 197) is True
+    with patch.object(readiness, "_request_json", return_value={"state": "closed"}):
+        assert readiness.issue_is_open("o/r", 197) is False
+
+
+def test_evidence_blocks_when_pr196_sync_core_reports_unattributed() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=4,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=True,
+        followup_issue_number=None,
+        followup_issue_unattributed_summary_for_head=False,
+    )
+    assert evidence.acceptance_met is False
+
+
+def test_sync_core_ignores_gate_summary_with_wrong_pr_or_head() -> None:
+    head = "abcdef1234567890deadbeefcafebabe"
+    comments = [
+        {
+            "body": f"<!-- gate-summary: pr=999 head={head[:12]} -->\nunattributed summary",
+            "updated_at": "2026-01-02T00:00:00Z",
+        },
+        {
+            "body": "<!-- gate-summary: pr=196 head=000000000000 -->\nunattributed summary",
+            "updated_at": "2026-01-03T00:00:00Z",
+        },
+    ]
+
+    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
+        yield from comments
+
+    with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
+        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
+    assert found is False
 
 
 def _ready_readiness() -> readiness.ReadinessReport:
