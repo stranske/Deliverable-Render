@@ -67,6 +67,9 @@ class EvidenceReport:
 
     @property
     def summary_check_pass(self) -> bool:
+        # ``gh pr checks`` exposes the Gate commit status as check name ``summary``.
+        if "summary" in self.pr_check_conclusions:
+            return self.pr_check_conclusions["summary"] == "success"
         return _check_passes(self.pr_check_conclusions, _is_summary_check_name)
 
     @property
@@ -189,7 +192,10 @@ def assess_readiness(
 
 def _is_summary_check_name(name: str) -> bool:
     lowered = name.lower().strip()
-    return lowered == "summary" or lowered.endswith(" summary")
+    if lowered == "summary":
+        return True
+    # CI job names like ``python ci / summary`` — not ``python ci / logs summary``.
+    return lowered.endswith("/ summary")
 
 
 def _is_lint_ruff_check_name(name: str) -> bool:

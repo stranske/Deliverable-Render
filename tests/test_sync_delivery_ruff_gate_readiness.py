@@ -59,6 +59,7 @@ def test_assess_readiness_ready_when_both_checks_pass() -> None:
 def test_check_name_matchers() -> None:
     assert readiness._is_summary_check_name("summary") is True
     assert readiness._is_summary_check_name("python ci / summary") is True
+    assert readiness._is_summary_check_name("python ci / logs summary") is False
     assert readiness._is_lint_ruff_check_name("python ci / lint-ruff") is True
 
 
@@ -164,6 +165,21 @@ def _ready_readiness() -> readiness.ReadinessReport:
     )
 
 
+def test_summary_check_pass_ignores_logs_summary_when_gate_summary_fails() -> None:
+    evidence = readiness.EvidenceReport(
+        readiness=_ready_readiness(),
+        gate_runs=(),
+        pr_check_conclusions={
+            "summary": "failure",
+            "python ci / logs summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+    )
+    assert evidence.summary_check_pass is False
+    assert evidence.acceptance_met is False
+
+
 def test_evidence_acceptance_met_when_gate_and_checks_green() -> None:
     evidence = readiness.EvidenceReport(
         readiness=_ready_readiness(),
@@ -246,6 +262,54 @@ def test_summary_job_conclusion_reads_summary_job() -> None:
     }
     with patch.object(readiness, "_request_json", return_value=payload):
         assert readiness.summary_job_conclusion("o/r", 42) == "success"
+
+
+def test_pyproject_rejects_missing_n806_on_scripts() -> None:
+    import base64
+
+    bad = b"""
+[tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["N816"]
+"tools/**" = ["N806", "N816"]
+"""
+    payload = {"content": base64.b64encode(bad).decode("ascii")}
+
+    with patch.object(readiness, "_request_json", return_value=payload):
+        assert readiness.pyproject_has_sync_ruff_ignores("o/r", "ref") is False
+
+
+def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
+    ready = _ready_readiness()
+
+    def fake_request(path: str, *, token: str | None = None) -> object:
+        if path.endswith("/commits/sync%2Fworkflows-delivery"):
+            return {"sha": ready.sync_head_sha}
+        if "/compare/" in path:
+            return {"status": "ahead"}
+        if "pyproject.toml" in path:
+            import base64
+
+            return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": []}
+        if "/pulls/196" in path:
+            return {"head": {"sha": ready.sync_head_sha}}
+        if "/check-runs" in path:
+            return {
+                "check_runs": [
+                    {"name": "summary", "conclusion": "success"},
+                    {"name": "python ci / lint-ruff", "conclusion": "success"},
+                ]
+            }
+        if "/comments" in path:
+            return []
+        raise AssertionError(path)
+
+    with patch.object(readiness, "_request_json", side_effect=fake_request):
+        evidence = readiness.collect_evidence(repo="o/r", token="t")
+    assert evidence.readiness.ready_for_gate_evidence is True
+    assert evidence.summary_check_pass is True
+    assert evidence.lint_ruff_check_pass is True
 
 
 def test_pyproject_missing_on_ref_returns_false() -> None:
