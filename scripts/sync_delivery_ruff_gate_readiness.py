@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import sys
 import tomllib
 import urllib.error
@@ -16,6 +17,8 @@ from urllib.parse import quote
 GITHUB_API = "https://api.github.com"
 DEFAULT_REPO = "stranske/Deliverable-Render"
 DEFAULT_SYNC_BRANCH = "sync/workflows-delivery"
+DEFAULT_SYNC_PR_NUMBER = 196
+GATE_WORKFLOW_FILE = "pr-00-gate.yml"
 # Merged PR #198 — Ruff per-file-ignores for Workflows-synced scripts/tools.
 DEFAULT_MAIN_FIX_SHA = "91f40e5b9d39"
 
@@ -33,6 +36,60 @@ class ReadinessReport:
     @property
     def ready_for_gate_evidence(self) -> bool:
         return self.fix_commit_reachable and self.pyproject_has_per_file_ignores
+
+
+@dataclass(frozen=True, slots=True)
+class GateRunEvidence:
+    run_id: int
+    head_sha: str
+    workflow_conclusion: str | None
+    summary_job_conclusion: str | None
+    fix_commit_on_head_ancestry: bool
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceReport:
+    readiness: ReadinessReport
+    gate_runs: tuple[GateRunEvidence, ...]
+    pr_check_conclusions: dict[str, str]
+    sync_core_unattributed_summary_for_head: bool
+
+    @property
+    def qualifying_gate_run(self) -> GateRunEvidence | None:
+        for run in self.gate_runs:
+            if (
+                run.fix_commit_on_head_ancestry
+                and run.workflow_conclusion == "success"
+                and run.summary_job_conclusion == "success"
+            ):
+                return run
+        return None
+
+    @property
+    def summary_check_pass(self) -> bool:
+        return _check_passes(self.pr_check_conclusions, _is_summary_check_name)
+
+    @property
+    def lint_ruff_check_pass(self) -> bool:
+        return _check_passes(self.pr_check_conclusions, _is_lint_ruff_check_name)
+
+    @property
+    def acceptance_met(self) -> bool:
+        if not self.readiness.ready_for_gate_evidence:
+            return False
+        if self.qualifying_gate_run is None:
+            return False
+        if not self.summary_check_pass or not self.lint_ruff_check_pass:
+            return False
+        return not self.sync_core_unattributed_summary_for_head
+
+
+def token_from_env() -> str | None:
+    for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    return None
 
 
 def _request_json(path: str, *, token: str | None = None) -> Any:
@@ -113,7 +170,7 @@ def assess_readiness(
     *,
     repo: str = DEFAULT_REPO,
     sync_branch: str = DEFAULT_SYNC_BRANCH,
-    main_fix_sha: str = "91f40e5b9d39",
+    main_fix_sha: str = DEFAULT_MAIN_FIX_SHA,
     token: str | None = None,
 ) -> ReadinessReport:
     head_sha = ref_sha(repo, sync_branch, token=token)
@@ -130,16 +187,267 @@ def assess_readiness(
     )
 
 
+def _is_summary_check_name(name: str) -> bool:
+    lowered = name.lower().strip()
+    return lowered == "summary" or lowered.endswith(" summary")
+
+
+def _is_lint_ruff_check_name(name: str) -> bool:
+    return "lint-ruff" in name.lower()
+
+
+def _check_passes(conclusions: dict[str, str], matcher) -> bool:
+    for name, conclusion in conclusions.items():
+        if matcher(name) and conclusion == "success":
+            return True
+    return False
+
+
+def list_gate_workflow_runs(
+    repo: str,
+    branch: str,
+    *,
+    token: str | None = None,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    per_page = max(1, min(limit, 30))
+    path = (
+        f"/repos/{repo}/actions/workflows/{GATE_WORKFLOW_FILE}/runs"
+        f"?branch={quote(branch, safe='')}&per_page={per_page}"
+    )
+    payload = _request_json(path, token=token)
+    runs = payload.get("workflow_runs")
+    if not isinstance(runs, list):
+        return []
+    return [run for run in runs if isinstance(run, dict)]
+
+
+def summary_job_conclusion(repo: str, run_id: int, *, token: str | None = None) -> str | None:
+    payload = _request_json(f"/repos/{repo}/actions/runs/{run_id}/jobs", token=token)
+    jobs = payload.get("jobs")
+    if not isinstance(jobs, list):
+        return None
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        if str(job.get("name") or "") == "summary":
+            conclusion = job.get("conclusion")
+            return str(conclusion) if conclusion is not None else None
+    return None
+
+
+def pr_head_sha(repo: str, pr_number: int, *, token: str | None = None) -> str:
+    payload = _request_json(f"/repos/{repo}/pulls/{pr_number}", token=token)
+    head = payload.get("head")
+    if not isinstance(head, dict):
+        raise ValueError(f"pull request {pr_number} missing head ref")
+    sha = head.get("sha")
+    if not isinstance(sha, str) or not sha:
+        raise ValueError(f"pull request {pr_number} missing head sha")
+    return sha
+
+
+def pr_check_conclusions(
+    repo: str,
+    pr_number: int,
+    *,
+    token: str | None = None,
+) -> dict[str, str]:
+    head_sha = pr_head_sha(repo, pr_number, token=token)
+    path = f"/repos/{repo}/commits/{head_sha}/check-runs?per_page=100"
+    payload = _request_json(path, token=token)
+    check_runs = payload.get("check_runs")
+    conclusions: dict[str, str] = {}
+    if not isinstance(check_runs, list):
+        return conclusions
+    for check in check_runs:
+        if not isinstance(check, dict):
+            continue
+        name = check.get("name")
+        conclusion = check.get("conclusion")
+        if isinstance(name, str) and isinstance(conclusion, str):
+            conclusions[name] = conclusion
+    return conclusions
+
+
+def sync_core_unattributed_summary_for_head(
+    repo: str,
+    pr_number: int,
+    head_sha: str,
+    *,
+    token: str | None = None,
+) -> bool:
+    payload = _request_json(f"/repos/{repo}/issues/{pr_number}/comments", token=token)
+    if not isinstance(payload, list):
+        return False
+    head_prefix = head_sha[:12].lower()
+    for comment in payload:
+        if not isinstance(comment, dict):
+            continue
+        body = comment.get("body")
+        if not isinstance(body, str):
+            continue
+        lowered = body.lower()
+        if head_prefix not in lowered:
+            continue
+        if "unattributed" in lowered and "summary" in lowered:
+            return True
+    return False
+
+
+def collect_gate_run_evidence(
+    repo: str,
+    branch: str,
+    main_fix_sha: str,
+    *,
+    token: str | None = None,
+    limit: int = 3,
+) -> tuple[GateRunEvidence, ...]:
+    runs: list[GateRunEvidence] = []
+    for run in list_gate_workflow_runs(repo, branch, token=token, limit=limit):
+        run_id = run.get("id")
+        head_sha = run.get("head_sha")
+        conclusion = run.get("conclusion")
+        if not isinstance(run_id, int) or not isinstance(head_sha, str):
+            continue
+        reachable, _ = fix_commit_reachable_from_head(
+            repo,
+            main_fix_sha,
+            head_sha,
+            token=token,
+        )
+        summary = summary_job_conclusion(repo, run_id, token=token)
+        workflow_conclusion = str(conclusion) if conclusion is not None else None
+        runs.append(
+            GateRunEvidence(
+                run_id=run_id,
+                head_sha=head_sha,
+                workflow_conclusion=workflow_conclusion,
+                summary_job_conclusion=summary,
+                fix_commit_on_head_ancestry=reachable,
+            )
+        )
+    return tuple(runs)
+
+
+def collect_evidence(
+    *,
+    repo: str = DEFAULT_REPO,
+    sync_branch: str = DEFAULT_SYNC_BRANCH,
+    sync_pr_number: int = DEFAULT_SYNC_PR_NUMBER,
+    main_fix_sha: str = DEFAULT_MAIN_FIX_SHA,
+    token: str | None = None,
+    gate_run_limit: int = 3,
+) -> EvidenceReport:
+    readiness = assess_readiness(
+        repo=repo,
+        sync_branch=sync_branch,
+        main_fix_sha=main_fix_sha,
+        token=token,
+    )
+    gate_runs = collect_gate_run_evidence(
+        repo,
+        sync_branch,
+        main_fix_sha,
+        token=token,
+        limit=gate_run_limit,
+    )
+    checks = pr_check_conclusions(repo, sync_pr_number, token=token)
+    unattributed = sync_core_unattributed_summary_for_head(
+        repo,
+        sync_pr_number,
+        readiness.sync_head_sha,
+        token=token,
+    )
+    return EvidenceReport(
+        readiness=readiness,
+        gate_runs=gate_runs,
+        pr_check_conclusions=checks,
+        sync_core_unattributed_summary_for_head=unattributed,
+    )
+
+
+def _evidence_to_json(report: EvidenceReport) -> dict[str, Any]:
+    gate_runs = [
+        {
+            "run_id": run.run_id,
+            "head_sha": run.head_sha,
+            "workflow_conclusion": run.workflow_conclusion,
+            "summary_job_conclusion": run.summary_job_conclusion,
+            "fix_commit_on_head_ancestry": run.fix_commit_on_head_ancestry,
+        }
+        for run in report.gate_runs
+    ]
+    qualifying = report.qualifying_gate_run
+    return {
+        "ready_for_gate_evidence": report.readiness.ready_for_gate_evidence,
+        "acceptance_met": report.acceptance_met,
+        "readiness": {
+            "sync_head_sha": report.readiness.sync_head_sha,
+            "main_fix_sha": report.readiness.main_fix_sha,
+            "fix_commit_reachable": report.readiness.fix_commit_reachable,
+            "pyproject_has_per_file_ignores": report.readiness.pyproject_has_per_file_ignores,
+            "compare_status": report.readiness.compare_status,
+        },
+        "gate_runs": gate_runs,
+        "qualifying_gate_run_id": qualifying.run_id if qualifying else None,
+        "pr_check_conclusions": report.pr_check_conclusions,
+        "summary_check_pass": report.summary_check_pass,
+        "lint_ruff_check_pass": report.lint_ruff_check_pass,
+        "sync_core_unattributed_summary_for_head": report.sync_core_unattributed_summary_for_head,
+    }
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check whether sync/workflows-delivery can pass Gate after PR #198.",
     )
     parser.add_argument("--repo", default=DEFAULT_REPO)
     parser.add_argument("--sync-branch", default=DEFAULT_SYNC_BRANCH)
-    parser.add_argument("--main-fix-sha", default="91f40e5b9d39")
+    parser.add_argument("--main-fix-sha", default=DEFAULT_MAIN_FIX_SHA)
+    parser.add_argument("--pr-number", type=int, default=DEFAULT_SYNC_PR_NUMBER)
+    parser.add_argument(
+        "--evidence",
+        action="store_true",
+        help="Collect Gate runs, PR checks, and sync-core comment signals (issue #200).",
+    )
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
     args = parser.parse_args(argv)
-    token = None  # public repo; optional GH_TOKEN for higher rate limits
+    token = token_from_env()
+    if args.evidence:
+        evidence = collect_evidence(
+            repo=args.repo,
+            sync_branch=args.sync_branch,
+            sync_pr_number=args.pr_number,
+            main_fix_sha=args.main_fix_sha,
+            token=token,
+        )
+        if args.json:
+            print(json.dumps(_evidence_to_json(evidence), indent=2))
+        else:
+            readiness = evidence.readiness
+            print(
+                f"repo={readiness.repo} branch={readiness.sync_branch} head={readiness.sync_head_sha[:12]}"
+            )
+            print(f"ready_for_gate_evidence={readiness.ready_for_gate_evidence}")
+            print(f"acceptance_met={evidence.acceptance_met}")
+            for run in evidence.gate_runs:
+                print(
+                    "gate_run "
+                    f"id={run.run_id} head={run.head_sha[:12]} "
+                    f"workflow={run.workflow_conclusion} summary_job={run.summary_job_conclusion} "
+                    f"fix_on_head={run.fix_commit_on_head_ancestry}"
+                )
+            print(f"summary_check_pass={evidence.summary_check_pass}")
+            print(f"lint_ruff_check_pass={evidence.lint_ruff_check_pass}")
+            print(
+                "sync_core_unattributed_summary_for_head="
+                f"{evidence.sync_core_unattributed_summary_for_head}"
+            )
+        if not evidence.readiness.ready_for_gate_evidence:
+            return 2
+        return 0 if evidence.acceptance_met else 1
+
     report = assess_readiness(
         repo=args.repo,
         sync_branch=args.sync_branch,
