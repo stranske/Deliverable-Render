@@ -21,7 +21,9 @@ UPSTREAM_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "upstream"
 FIXTURE_DIR = UPSTREAM_DIR / "mosaic-output"
 PINS_PATH = UPSTREAM_DIR / "PINS.json"
 JOINS_PATH = Path(__file__).resolve().parents[2] / "interop" / "joins.json"
-DECK_TEMPLATE = Path(__file__).resolve().parents[1] / "fixtures" / "deck" / "synthetic_template.pptx"
+DECK_TEMPLATE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "deck" / "synthetic_template.pptx"
+)
 MOSAIC_DECK_MANIFEST = {
     "slides": [
         {
@@ -151,8 +153,7 @@ def test_weekly_review_support_the_shared_document_root_in_deck_and_communicatio
     paths_path = FIXTURE_DIR / "document-paths.json"
     paths_data: dict[str, str] = json.loads(paths_path.read_text(encoding="utf-8"))
     source_digests = {
-        FIXTURE_DIR / rel: _sha256_file(FIXTURE_DIR / rel)
-        for rel in paths_data.values()
+        FIXTURE_DIR / rel: _sha256_file(FIXTURE_DIR / rel) for rel in paths_data.values()
     }
 
     manifest_path = tmp_path / "deck-manifest.json"

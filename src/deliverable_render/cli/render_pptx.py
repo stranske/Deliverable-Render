@@ -43,9 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        store = adapt_profile(
-            args.store, args.document_paths, document_root=args.document_root
-        )
+        store = adapt_profile(args.store, args.document_paths, document_root=args.document_root)
         manifest = DeckManifest.from_mapping(_load_manifest_mapping(args.manifest))
         prior = None
         if args.prior_manifest:
