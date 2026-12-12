@@ -10,11 +10,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from pptx import Presentation
+
 from deliverable_render.cli.render_docx import main as docx_main
 from deliverable_render.cli.render_html import main as html_main
 from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.store.validate import validate_store
-from pptx import Presentation
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 DECK_TEMPLATE = FIXTURES / "deck" / "synthetic_template.pptx"
