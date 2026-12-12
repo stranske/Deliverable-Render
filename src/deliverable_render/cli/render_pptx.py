@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render a manifest-gated PowerPoint deck")
     parser.add_argument("--store", required=True, type=Path)
     parser.add_argument("--document-paths", required=True, type=Path)
+    parser.add_argument("--document-root", type=Path, default=None)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--template", required=True, type=Path)
     parser.add_argument("--prior-manifest", type=Path)
@@ -42,7 +43,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        store = adapt_profile(args.store, args.document_paths)
+        store = adapt_profile(
+            args.store, args.document_paths, document_root=args.document_root
+        )
         manifest = DeckManifest.from_mapping(_load_manifest_mapping(args.manifest))
         prior = None
         if args.prior_manifest:
