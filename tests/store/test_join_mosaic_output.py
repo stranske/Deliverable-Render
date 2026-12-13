@@ -10,13 +10,43 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from pptx import Presentation
+
+from deliverable_render.cli.render_docx import main as docx_main
 from deliverable_render.cli.render_html import main as html_main
+from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.store.validate import validate_store
 
 UPSTREAM_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "upstream"
 FIXTURE_DIR = UPSTREAM_DIR / "mosaic-output"
 PINS_PATH = UPSTREAM_DIR / "PINS.json"
 JOINS_PATH = Path(__file__).resolve().parents[2] / "interop" / "joins.json"
+DECK_TEMPLATE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "deck" / "synthetic_template.pptx"
+)
+MOSAIC_DECK_MANIFEST = {
+    "slides": [
+        {
+            "slide_id": "thesis",
+            "title": "Management fee rate",
+            "layout": "Title and Content",
+            "source": "record:fees.management_fee_rate/thesis",
+        }
+    ]
+}
+MOSAIC_MEMO_OVERLAY = {
+    "period_prior": "2024-06-30",
+    "period_current": "2026-03-04",
+    "changes": [
+        {
+            "canonical_section": "Fees",
+            "change_type": "Change",
+            "tier": "T1",
+            "prior_text": "1.75% a year (Commitment Period), then 1.25% thereafter",
+            "current_text": "1.25% a year",
+        }
+    ],
+}
 
 
 class _LinkCollector(HTMLParser):
@@ -114,6 +144,97 @@ def test_store_without_schema_version_is_refused(tmp_path: Path) -> None:
         ]
     )
     assert exit_code == 2
+
+
+def test_weekly_review_support_the_shared_document_root_in_deck_and_communication_memo_rendering(
+    tmp_path: Path,
+) -> None:
+    store_path = FIXTURE_DIR / "render-store.json"
+    paths_path = FIXTURE_DIR / "document-paths.json"
+    paths_data: dict[str, str] = json.loads(paths_path.read_text(encoding="utf-8"))
+    source_digests = {
+        FIXTURE_DIR / rel: _sha256_file(FIXTURE_DIR / rel) for rel in paths_data.values()
+    }
+
+    manifest_path = tmp_path / "deck-manifest.json"
+    manifest_path.write_text(json.dumps(MOSAIC_DECK_MANIFEST), encoding="utf-8")
+    memo_path = tmp_path / "memo-overlay.json"
+    memo_path.write_text(json.dumps(MOSAIC_MEMO_OVERLAY), encoding="utf-8")
+    deck_out = tmp_path / "mosaic-deck.pptx"
+    memo_out = tmp_path / "mosaic-memo.docx"
+
+    common = [
+        "--store",
+        str(store_path),
+        "--document-paths",
+        str(paths_path),
+    ]
+    assert (
+        docx_main(
+            [
+                *common,
+                "--document-root",
+                str(FIXTURE_DIR),
+                "--profile",
+                "legacy",
+                "--out",
+                str(tmp_path / "legacy.docx"),
+            ]
+        )
+        == 2
+    )
+    assert (
+        pptx_main(
+            [
+                *common,
+                "--manifest",
+                str(manifest_path),
+                "--template",
+                str(DECK_TEMPLATE),
+                "--out",
+                str(deck_out),
+            ]
+        )
+        == 2
+    )
+    assert not deck_out.exists()
+
+    root_args = [*common, "--document-root", str(FIXTURE_DIR)]
+    assert (
+        pptx_main(
+            [
+                *root_args,
+                "--manifest",
+                str(manifest_path),
+                "--template",
+                str(DECK_TEMPLATE),
+                "--out",
+                str(deck_out),
+            ]
+        )
+        == 0
+    )
+    assert len(Presentation(deck_out).slides) == 1
+
+    assert (
+        docx_main(
+            [
+                *root_args,
+                "--profile",
+                "communication-synthesis",
+                "--memo-overlay",
+                str(memo_path),
+                "--out",
+                str(memo_out),
+            ]
+        )
+        == 0
+    )
+    assert memo_out.is_file()
+
+    for path, digest in source_digests.items():
+        assert path.is_file()
+        assert _sha256_file(path) == digest
 
 
 def test_committed_store_matches_its_pin_and_join_is_declared() -> None:

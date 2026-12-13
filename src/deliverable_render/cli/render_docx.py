@@ -24,6 +24,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--profile", choices=("legacy", "communication-synthesis"), default="legacy"
     )
     parser.add_argument("--document-paths", type=Path, help="Explicit source ID to local path JSON")
+    parser.add_argument(
+        "--document-root",
+        type=Path,
+        default=None,
+        help="Resolve relative paths in --document-paths against this folder",
+    )
     parser.add_argument("--memo-overlay", type=Path, help="Reviewed memo rows and period IDs JSON")
     parser.add_argument("--force", action="store_true", help="Replace an existing output")
     parser.add_argument(
@@ -39,11 +45,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.profile == "legacy":
-            if args.document_paths is not None or args.memo_overlay is not None:
+            if (
+                args.document_paths is not None
+                or args.memo_overlay is not None
+                or args.document_root is not None
+            ):
                 raise ValueError(
-                    "--document-paths and --memo-overlay require "
+                    "--document-paths, --document-root, and --memo-overlay require "
                     "--profile communication-synthesis; the legacy profile does not use "
-                    "document-path mappings or memo overlays"
+                    "document-path mappings, document roots, or memo overlays"
                 )
             store = StructuredStore.from_json(args.store)
             with tempfile.TemporaryDirectory(prefix="render-docx-") as folder:
@@ -56,9 +66,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.document_paths is None or args.memo_overlay is None:
             raise ValueError("communication-synthesis requires --document-paths and --memo-overlay")
-        data, paths = load_profile(args.store, args.document_paths)
+        data, paths = load_profile(
+            args.store, args.document_paths, document_root=args.document_root
+        )
         # Require the same complete evidence mapping as the other outputs.
-        render_store = adapt_store(data, paths)
+        render_store = adapt_store(data, paths, document_root=args.document_root)
         store = adapt_memo(data, args.memo_overlay)
         with tempfile.TemporaryDirectory(prefix="render-docx-") as folder:
             staged = Path(folder) / "memo.docx"

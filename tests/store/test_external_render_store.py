@@ -10,8 +10,38 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+from pptx import Presentation
+
+from deliverable_render.cli.render_docx import main as docx_main
 from deliverable_render.cli.render_html import main as html_main
+from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.store.validate import validate_store
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+DECK_TEMPLATE = FIXTURES / "deck" / "synthetic_template.pptx"
+EXTERNAL_DECK_MANIFEST = {
+    "slides": [
+        {
+            "slide_id": "thesis",
+            "title": "Management fee rate",
+            "layout": "Title and Content",
+            "source": "record:fees.management_fee_rate/thesis",
+        }
+    ]
+}
+EXTERNAL_MEMO_OVERLAY = {
+    "period_prior": "2024-06-30",
+    "period_current": "2026-03-04",
+    "changes": [
+        {
+            "canonical_section": "Fees",
+            "change_type": "Change",
+            "tier": "T1",
+            "prior_text": "Prior fee language",
+            "current_text": "Current fee language",
+        }
+    ],
+}
 
 
 class _LinkCollector(HTMLParser):
@@ -227,10 +257,62 @@ def test_unknown_schema_version_is_refused(tmp_path: Path) -> None:
     assert report.issues[0].path == "/schema_version"
 
 
+def _office_relative_path_args(
+    bundle: _ExternalStoreBundle,
+    tmp_path: Path,
+    *,
+    document_root: str | None,
+    deck_out: Path,
+    memo_out: Path,
+    paths_path: Path | None = None,
+) -> tuple[list[str], list[str]]:
+    paths = paths_path or bundle.paths_path
+    common = [
+        "--store",
+        str(bundle.store_path),
+        "--document-paths",
+        str(paths),
+    ]
+    if document_root is not None:
+        common.extend(["--document-root", document_root])
+    manifest_path = tmp_path / "deck-manifest.json"
+    manifest_path.write_text(json.dumps(EXTERNAL_DECK_MANIFEST), encoding="utf-8")
+    memo_path = tmp_path / "memo-overlay.json"
+    memo_path.write_text(json.dumps(EXTERNAL_MEMO_OVERLAY), encoding="utf-8")
+    pptx_args = [
+        *common,
+        "--manifest",
+        str(manifest_path),
+        "--template",
+        str(DECK_TEMPLATE),
+        "--out",
+        str(deck_out),
+    ]
+    docx_args = [
+        *common,
+        "--profile",
+        "communication-synthesis",
+        "--memo-overlay",
+        str(memo_path),
+        "--out",
+        str(memo_out),
+    ]
+    return pptx_args, docx_args
+
+
 def test_relative_path_needs_document_root(tmp_path: Path) -> None:
     bundle = _write_external_store(tmp_path)
 
     out_without_root = tmp_path / "hub-no-root.html"
+    deck_without_root = tmp_path / "deck-no-root.pptx"
+    memo_without_root = tmp_path / "memo-no-root.docx"
+    pptx_args, docx_args = _office_relative_path_args(
+        bundle,
+        tmp_path,
+        document_root=None,
+        deck_out=deck_without_root,
+        memo_out=memo_without_root,
+    )
     assert (
         html_main(
             [
@@ -245,6 +327,10 @@ def test_relative_path_needs_document_root(tmp_path: Path) -> None:
         == 2
     )
     assert not out_without_root.exists()
+    assert pptx_main(pptx_args) == 2
+    assert not deck_without_root.exists()
+    assert docx_main(docx_args) == 2
+    assert not memo_without_root.exists()
 
     escaping_paths = tmp_path / "escaping-paths.json"
     escaping_paths.write_text(
@@ -257,6 +343,16 @@ def test_relative_path_needs_document_root(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     out_escaping = tmp_path / "hub-escaping.html"
+    deck_escaping = tmp_path / "deck-escaping.pptx"
+    memo_escaping = tmp_path / "memo-escaping.docx"
+    pptx_args, docx_args = _office_relative_path_args(
+        bundle,
+        tmp_path,
+        document_root=str(tmp_path),
+        deck_out=deck_escaping,
+        memo_out=memo_escaping,
+        paths_path=escaping_paths,
+    )
     assert (
         html_main(
             [
@@ -273,3 +369,32 @@ def test_relative_path_needs_document_root(tmp_path: Path) -> None:
         == 2
     )
     assert not out_escaping.exists()
+    assert pptx_main(pptx_args) == 2
+    assert not deck_escaping.exists()
+    assert docx_main(docx_args) == 2
+    assert not memo_escaping.exists()
+
+
+def test_versioned_store_renders_deck_and_memo_with_document_root(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    source_a = tmp_path / "source" / f"{bundle.sha_a}.pdf"
+    source_b = tmp_path / "source" / f"{bundle.sha_b}.pdf"
+    digests = {source_a: hashlib.sha256(source_a.read_bytes()).hexdigest()}
+
+    deck_out = tmp_path / "deck.pptx"
+    memo_out = tmp_path / "memo.docx"
+    pptx_args, docx_args = _office_relative_path_args(
+        bundle,
+        tmp_path,
+        document_root=str(tmp_path),
+        deck_out=deck_out,
+        memo_out=memo_out,
+    )
+    assert pptx_main(pptx_args) == 0
+    assert len(Presentation(deck_out).slides) == 1
+    assert docx_main(docx_args) == 0
+    assert memo_out.is_file()
+
+    for path, digest in digests.items():
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    assert hashlib.sha256(source_b.read_bytes()).hexdigest() == bundle.sha_b
