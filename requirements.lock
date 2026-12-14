@@ -44,7 +44,7 @@ pathspec==1.1.1
     #   mypy
 pillow==13.0.0
     # via python-pptx
-platformdirs==4.14.9
+platformdirs==4.15.0
     # via black
 pluggy==1.7.0
     # via
@@ -85,5 +85,5 @@ typing-extensions==4.16.0
     #   python-pptx
 wheel==0.48.0
     # via deliverable-render (pyproject.toml)
-xlsxwriter==3.3.5
+xlsxwriter==3.3.6
     # via python-pptx
