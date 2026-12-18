@@ -11,7 +11,7 @@ import sys
 import tomllib
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -100,6 +100,31 @@ class EvidenceReport:
         if self.sync_core_unattributed_summary_for_head:
             return False
         return not self.followup_issue_unattributed_summary_for_head
+
+
+DELIVERY_NOT_SEALED_RE = re.compile(r"delivery_not_sealed:[A-Za-z0-9_]+")
+
+
+def primary_gate_log_failure_cause(log_lines: Iterable[str]) -> str | None:
+    """Infer the primary Gate job failure from log lines (sync-core attribution guard).
+
+    Run 50239679634 / issue #217: attempt 1 failed with ``delivery_not_sealed:staging``
+    while the summary step log echoed ``raise RuntimeError("Resolved Gate PR identity…")``
+    as displayed workflow script, not as an executed traceback.
+    """
+    for line in log_lines:
+        match = DELIVERY_NOT_SEALED_RE.search(line)
+        if match:
+            return match.group(0)
+    for line in log_lines:
+        if "Resolved Gate PR identity differs" not in line:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("##[error]"):
+            return "gate_pr_identity_mismatch"
+        if "Traceback" in line or stripped.startswith("RuntimeError:"):
+            return "gate_pr_identity_mismatch"
+    return None
 
 
 def token_from_env() -> str | None:
