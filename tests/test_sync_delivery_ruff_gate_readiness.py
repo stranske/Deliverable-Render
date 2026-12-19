@@ -692,6 +692,66 @@ def test_pyproject_missing_on_ref_returns_false() -> None:
         assert readiness.pyproject_has_sync_ruff_ignores("o/r", "sync/workflows-delivery") is False
 
 
+ISSUE_217_GATE_RUN_ID = 50239679634
+ISSUE_217_SYNC_HEAD_SHA = "2615b3677fe5fb2cb3005aa36de35a14fc98df86"
+
+
+def test_issue_217_attempt1_primary_cause_is_staging_seal() -> None:
+    """deliberate-break: test-id=issue-217-staging command=pytest tests/test_sync_delivery_ruff_gate_readiness.py::test_issue_217_attempt1_primary_cause_is_staging_seal -q --no-cov"""
+    lines = [
+        "##[error]Mutable generated delivery is not mergeable: delivery_not_sealed:staging. "
+        "Maint 71 must seal this exact head after bounded reviewer settlement.",
+    ]
+    assert readiness.primary_gate_log_failure_cause(lines) == "delivery_not_sealed:staging"
+
+
+def test_issue_217_echoed_step_script_is_not_gate_pr_identity_failure() -> None:
+    lines = [
+        'raise RuntimeError("Resolved Gate PR identity differs from the original event")',
+    ]
+    assert readiness.primary_gate_log_failure_cause(lines) is None
+
+
+def test_issue_217_qualifying_gate_run_after_failed_attempt_same_head() -> None:
+    ready = readiness.ReadinessReport(
+        repo="stranske/Deliverable-Render",
+        sync_branch="sync/workflows-delivery",
+        sync_head_sha=ISSUE_217_SYNC_HEAD_SHA,
+        main_fix_sha=readiness.DEFAULT_MAIN_FIX_SHA,
+        fix_commit_reachable=True,
+        pyproject_has_per_file_ignores=True,
+        compare_status="ahead",
+    )
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=ISSUE_217_GATE_RUN_ID,
+                head_sha=ISSUE_217_SYNC_HEAD_SHA,
+                workflow_conclusion="failure",
+                summary_job_conclusion="failure",
+                fix_commit_on_head_ancestry=True,
+            ),
+            readiness.GateRunEvidence(
+                run_id=ISSUE_217_GATE_RUN_ID,
+                head_sha=ISSUE_217_SYNC_HEAD_SHA,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        **_no_followup_comment_fields(),
+    )
+    assert evidence.qualifying_gate_run is not None
+    assert evidence.qualifying_gate_run.workflow_conclusion == "success"
+    assert evidence.acceptance_met is True
+
+
 def test_main_evidence_exit_success_when_acceptance_met() -> None:
     ready = _ready_readiness()
     gate_runs = (
