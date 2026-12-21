@@ -1,0 +1,357 @@
+"""Tests for adapting computed metric fact sets and rendering them to HTML."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import statistics
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from deliverable_render.cli.render_metrics import main as render_metrics_main
+from deliverable_render.html import RenderSpec, render_html
+from deliverable_render.store import StoreValidationError
+from deliverable_render.store.metric_facts import adapt_metric_facts
+
+
+class _RecordRowLinks(HTMLParser):
+    """Collect hrefs grouped by record_id from rendered record-list table rows."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links_by_record: dict[str, list[str]] = {}
+        self._in_record_row = False
+        self._in_row_header = False
+        self._current_record_id: str | None = None
+        self._header_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "tr" and attr_map.get("class") == "record-row":
+            self._in_record_row = True
+            self._current_record_id = None
+            return
+        if not self._in_record_row:
+            return
+        if tag == "th" and attr_map.get("scope") == "row":
+            self._in_row_header = True
+            self._header_parts = []
+        elif tag == "a" and self._current_record_id is not None:
+            href = attr_map.get("href")
+            if href is not None:
+                self.links_by_record[self._current_record_id].append(href)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_row_header:
+            self._header_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "th" and self._in_row_header:
+            record_id = "".join(self._header_parts).strip()
+            self._current_record_id = record_id
+            self.links_by_record.setdefault(record_id, [])
+            self._in_row_header = False
+        elif tag == "tr" and self._in_record_row:
+            self._in_record_row = False
+            self._current_record_id = None
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> bytes:
+    raw = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    path.write_bytes(raw)
+    return raw
+
+
+def _build_fixture(
+    tmp_path: Path,
+    *,
+    second_locator: dict[str, Any] | None = None,
+    fact_refs_override: list[str] | None = None,
+) -> tuple[Path, Path, Path, Path, Path]:
+    """Build two PDFs, a returns fact-set/v1 file, and a metrics fact-set/v1 file."""
+    doc_root = tmp_path / "mirror"
+    blobs_dir = doc_root / "blobs"
+    blobs_dir.mkdir(parents=True)
+
+    first_pdf = blobs_dir / "jan_2024_letter.pdf"
+    second_pdf = blobs_dir / "feb_2024_letter.pdf"
+    first_bytes = b"%PDF-1.4\n% synthetic january report\n"
+    second_bytes = b"%PDF-1.4\n% synthetic february report\n"
+    first_pdf.write_bytes(first_bytes)
+    second_pdf.write_bytes(second_bytes)
+
+    first_sha = hashlib.sha256(first_bytes).hexdigest()
+    second_sha = hashlib.sha256(second_bytes).hexdigest()
+
+    r1 = 0.02
+    r2 = -0.01
+    returns_payload: dict[str, Any] = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Inv-Man-Intake",
+        "dictionary_version": "1",
+        "facts": [
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": "var:ret-2024-01",
+                "ontology_key": "perf.period_return",
+                "document_id": f"document:{first_sha}",
+                "entity_ref": "fund:alpha_growth",
+                "period_end": "2024-01-31",
+                "frequency": "M",
+                "value": r1,
+                "unit": "ratio_per_period",
+                "return_basis": "net",
+                "currency": "USD",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:ret-2024-01",
+                    "fact_ref": "var:ret-2024-01",
+                    "source_id": first_sha,
+                    "method": "table",
+                    "excerpt": "January 2024 net return: 2.00%",
+                    "locator": {"page": 0},
+                },
+                "provenance": {
+                    "document": {"source_id": first_sha, "locator": {"page": 0}},
+                    "mirror": {"blob_path": "blobs/jan_2024_letter.pdf"},
+                },
+            },
+            {
+                "schema_version": "tracked-variable/v1",
+                "variable_id": "var:ret-2024-02",
+                "ontology_key": "perf.period_return",
+                "document_id": f"document:{second_sha}",
+                "entity_ref": "fund:alpha_growth",
+                "period_end": "2024-02-29",
+                "frequency": "M",
+                "value": r2,
+                "unit": "ratio_per_period",
+                "return_basis": "net",
+                "currency": "USD",
+                "evidence": {
+                    "schema_version": "evidence-object/v1",
+                    "evidence_id": "ev:ret-2024-02",
+                    "fact_ref": "var:ret-2024-02",
+                    "source_id": second_sha,
+                    "method": "table",
+                    "excerpt": "February 2024 net return: -1.00%",
+                    "locator": second_locator if second_locator is not None else {"page": 5},
+                },
+                "provenance": {
+                    "document": {"source_id": second_sha, "locator": {"page": 5}},
+                    "mirror": {"blob_path": "blobs/feb_2024_letter.pdf"},
+                },
+            },
+        ],
+    }
+
+    returns_path = tmp_path / "returns.json"
+    returns_raw = _write_json(returns_path, returns_payload)
+    returns_sha = hashlib.sha256(returns_raw).hexdigest()
+
+    # Compute the three window metrics from the two monthly returns.
+    annual_return = ((1.0 + r1) * (1.0 + r2)) ** (12 / 2) - 1.0
+    annual_vol = statistics.stdev([r1, r2]) * math.sqrt(12)
+    max_drawdown = r2  # Peak 1.02 to trough 1.02 * 0.99 gives -1.00% drawdown.
+
+    fact_refs = (
+        fact_refs_override
+        if fact_refs_override is not None
+        else ["var:ret-2024-01", "var:ret-2024-02"]
+    )
+
+    def _metric_fact(
+        variable_id: str, ontology_key: str, value: float, unit: str
+    ) -> dict[str, Any]:
+        return {
+            "schema_version": "tracked-variable/v1",
+            "variable_id": variable_id,
+            "ontology_key": ontology_key,
+            "document_id": f"document:{returns_sha}",
+            "entity_ref": "fund:alpha_growth",
+            "window_start": "2024-01-31",
+            "window_end": "2024-02-29",
+            "frequency": "M",
+            "value": value,
+            "unit": unit,
+            "evidence": {
+                "schema_version": "evidence-object/v1",
+                "evidence_id": f"ev:{variable_id}",
+                "fact_ref": variable_id,
+                "source_id": returns_sha,
+                "method": "computed",
+                "excerpt": f"Computed from {len(fact_refs)} monthly returns",
+                "locator": {"fact_refs": list(fact_refs)},
+            },
+            "provenance": {
+                "document": {"source_id": returns_sha},
+                "mirror": {},
+            },
+        }
+
+    metrics_payload: dict[str, Any] = {
+        "schema_version": "fact-set/v1",
+        "producer": "stranske/Trend_Model_Project",
+        "dictionary_version": "1",
+        "facts": [
+            _metric_fact(
+                "var:metric-annual-return", "perf.annual_return", annual_return, "ratio_per_year"
+            ),
+            _metric_fact(
+                "var:metric-annual-volatility",
+                "perf.annual_volatility",
+                annual_vol,
+                "ratio_per_year",
+            ),
+            _metric_fact("var:metric-max-drawdown", "perf.max_drawdown", max_drawdown, "ratio"),
+        ],
+    }
+
+    metrics_path = tmp_path / "metrics.json"
+    _write_json(metrics_path, metrics_payload)
+    return metrics_path, returns_path, doc_root, first_pdf, second_pdf
+
+
+def test_each_metric_links_to_every_input_page(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, first_pdf, second_pdf = _build_fixture(tmp_path)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert len(store.records) == 3
+    assert all(record.section == "Return statistics" for record in store.records)
+    assert all(record.period == "2024-01-31 to 2024-02-29" for record in store.records)
+    assert [record.text.split(":", 1)[0] for record in store.records] == [
+        "Annual return",
+        "Annual volatility",
+        "Maximum drawdown",
+    ]
+    assert all("(2 monthly returns)" in record.text for record in store.records)
+
+    html = render_html(
+        store,
+        RenderSpec(
+            title="Return statistics",
+            document_url_template="file://{path}#page={page}",
+        ),
+    )
+    parser = _RecordRowLinks()
+    parser.feed(html)
+
+    expected_first = f"{first_pdf.resolve().as_uri()}#page=1"
+    expected_second = f"{second_pdf.resolve().as_uri()}#page=6"
+    assert set(parser.links_by_record) == {record.record_id for record in store.records}
+    for record in store.records:
+        hrefs = parser.links_by_record[record.record_id]
+        assert expected_first in hrefs
+        assert expected_second in hrefs
+        assert any(href.endswith(f"/{first_pdf.name}#page=1") for href in hrefs)
+        assert any(href.endswith(f"/{second_pdf.name}#page=6") for href in hrefs)
+
+
+def test_mismatched_returns_file_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+
+    # Change one byte while keeping valid JSON so the digest check fails.
+    original = returns_path.read_bytes()
+    assert b"January" in original
+    mutated = original.replace(b"January", b"january", 1)
+    assert len(mutated) == len(original)
+    assert mutated != original
+    returns_path.write_bytes(mutated)
+
+    with pytest.raises(StoreValidationError, match="does not match returns file digest"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_unknown_fact_ref_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path,
+        fact_refs_override=["var:ret-2024-01", "var:ret-missing"],
+    )
+
+    with pytest.raises(StoreValidationError, match="unknown variable_id"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_spreadsheet_evidence_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path,
+        second_locator={"sheet": "Monthly Returns", "row": 4},
+    )
+
+    with pytest.raises(StoreValidationError, match=r"locator\.page"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_render_metrics_command_writes_html(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, first_pdf, second_pdf = _build_fixture(tmp_path)
+    output_path = tmp_path / "return-statistics.html"
+
+    exit_code = render_metrics_main(
+        [
+            "--metrics",
+            str(metrics_path),
+            "--returns",
+            str(returns_path),
+            "--document-root",
+            str(doc_root),
+            "--out",
+            str(output_path),
+        ]
+    )
+
+    assert exit_code == 0
+    assert output_path.is_file()
+    html = output_path.read_text(encoding="utf-8")
+    assert "<title>Return statistics</title>" in html
+    assert f"{first_pdf.resolve().as_uri()}#page=1" in html
+    assert f"{second_pdf.resolve().as_uri()}#page=6" in html
+
+
+def test_non_fact_set_and_unsupported_metric_key_are_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+
+    bad_schema = json.loads(metrics_path.read_text(encoding="utf-8"))
+    bad_schema["schema_version"] = "render-store/v1"
+    _write_json(metrics_path, bad_schema)
+    with pytest.raises(StoreValidationError, match="fact-set/v1"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "case2")
+    bad_key = json.loads(metrics_path.read_text(encoding="utf-8"))
+    bad_key["facts"][0]["ontology_key"] = "fees.management_fee_rate"
+    _write_json(metrics_path, bad_key)
+    with pytest.raises(StoreValidationError, match="ontology_key"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_render_metrics_command_reports_errors_and_honors_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    output_path = tmp_path / "out.html"
+
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+        "--title",
+        "Fund metrics",
+    ]
+    assert render_metrics_main(argv) == 0
+    assert "<title>Fund metrics</title>" in output_path.read_text(encoding="utf-8")
+
+    # Refuses to overwrite without --force.
+    assert render_metrics_main(argv) == 2
+    assert "render-metrics:" in capsys.readouterr().err
+
+    # Overwrites when --force is passed.
+    assert render_metrics_main([*argv, "--force"]) == 0

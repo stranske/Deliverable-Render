@@ -1,0 +1,229 @@
+"""Adapt computed return-statistic fact sets into a Deliverable-Render Store."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from pathlib import Path, PureWindowsPath
+from typing import Any
+
+from deliverable_render.store import Document, EvidencePointer, Record, Store, StoreValidationError
+
+FACT_SET_SCHEMA_VERSION = "fact-set/v1"
+TRACKED_VARIABLE_SCHEMA_VERSION = "tracked-variable/v1"
+SECTION_NAME = "Return statistics"
+METRIC_LABELS: dict[str, str] = {
+    "perf.annual_return": "Annual return",
+    "perf.annual_volatility": "Annual volatility",
+    "perf.max_drawdown": "Maximum drawdown",
+}
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise StoreValidationError(f"invalid JSON numeric constant: {value}")
+
+
+def _mapping(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
+        raise StoreValidationError(f"{field} must be a JSON object")
+    return value
+
+
+def _nonempty_str(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise StoreValidationError(f"{field} must be a nonempty string")
+    return value
+
+
+def _finite_number(value: Any, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise StoreValidationError(f"{field} must be a finite number")
+    return float(value)
+
+
+def _load_fact_set(raw_bytes: bytes, label: str) -> list[dict[str, Any]]:
+    try:
+        decoded = json.loads(raw_bytes.decode("utf-8"), parse_constant=_reject_nonfinite)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise StoreValidationError(f"{label}: invalid JSON ({exc})") from exc
+    data = _mapping(decoded, label)
+    schema_version = data.get("schema_version")
+    if schema_version != FACT_SET_SCHEMA_VERSION:
+        raise StoreValidationError(
+            f"{label}: unsupported schema_version {schema_version!r}; "
+            f"expected {FACT_SET_SCHEMA_VERSION!r}"
+        )
+    raw_facts = data.get("facts")
+    if not isinstance(raw_facts, list):
+        raise StoreValidationError(f"{label}.facts must be an array")
+    facts: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_facts):
+        fact = _mapping(item, f"{label}.facts[{index}]")
+        if "schema_version" in fact and fact["schema_version"] != TRACKED_VARIABLE_SCHEMA_VERSION:
+            raise StoreValidationError(
+                f"{label}.facts[{index}].schema_version must be {TRACKED_VARIABLE_SCHEMA_VERSION!r}"
+            )
+        facts.append(fact)
+    return facts
+
+
+def _resolve_blob_path(blob_path: str, document_root: Path, field: str) -> str:
+    if (
+        Path(blob_path).is_absolute()
+        or PureWindowsPath(blob_path).is_absolute()
+        or PureWindowsPath(blob_path).drive
+        or PureWindowsPath(blob_path).root
+        or "\\" in blob_path
+    ):
+        raise StoreValidationError(f"{field} must be a relative POSIX path inside document_root")
+    resolved = (document_root / blob_path).resolve()
+    if resolved == document_root or not resolved.is_relative_to(document_root):
+        raise StoreValidationError(f"{field} resolves outside document_root")
+    return str(resolved)
+
+
+def adapt_metric_facts(
+    metrics_path: str | Path,
+    returns_path: str | Path,
+    document_root: str | Path,
+) -> Store:
+    """Adapt computed metric facts and their source return facts into a render Store."""
+    metrics_file = Path(metrics_path)
+    returns_file = Path(returns_path)
+    root = Path(document_root).resolve()
+
+    returns_bytes = returns_file.read_bytes()
+    expected_document_id = f"document:{hashlib.sha256(returns_bytes).hexdigest()}"
+    returns_facts = _load_fact_set(returns_bytes, "returns file")
+
+    returns_by_id: dict[str, dict[str, Any]] = {}
+    for index, fact in enumerate(returns_facts):
+        variable_id = _nonempty_str(fact.get("variable_id"), f"returns.facts[{index}].variable_id")
+        if variable_id in returns_by_id:
+            raise StoreValidationError(f"Duplicate variable_id in returns file: {variable_id!r}")
+        returns_by_id[variable_id] = fact
+
+    metrics_facts = _load_fact_set(metrics_file.read_bytes(), "metrics file")
+    if not metrics_facts:
+        raise StoreValidationError("metrics file contains no facts")
+
+    records: list[Record] = []
+    documents_by_id: dict[str, str] = {}
+
+    for index, fact in enumerate(metrics_facts):
+        prefix = f"metrics.facts[{index}]"
+        ontology_key = _nonempty_str(fact.get("ontology_key"), f"{prefix}.ontology_key")
+        label = METRIC_LABELS.get(ontology_key)
+        if label is None:
+            allowed = ", ".join(sorted(METRIC_LABELS))
+            raise StoreValidationError(
+                f"{prefix}.ontology_key {ontology_key!r} is not supported; expected one of {allowed}"
+            )
+
+        document_id = _nonempty_str(fact.get("document_id"), f"{prefix}.document_id")
+        if document_id != expected_document_id:
+            raise StoreValidationError(
+                f"{prefix}.document_id {document_id!r} does not match returns file "
+                f"digest {expected_document_id!r}"
+            )
+
+        variable_id = _nonempty_str(fact.get("variable_id"), f"{prefix}.variable_id")
+        entity_ref = _nonempty_str(fact.get("entity_ref"), f"{prefix}.entity_ref")
+        window_start = _nonempty_str(fact.get("window_start"), f"{prefix}.window_start")
+        window_end = _nonempty_str(fact.get("window_end"), f"{prefix}.window_end")
+        value = _finite_number(fact.get("value"), f"{prefix}.value")
+
+        evidence = _mapping(fact.get("evidence"), f"{prefix}.evidence")
+        if evidence.get("method") != "computed":
+            raise StoreValidationError(f"{prefix}.evidence.method must be 'computed'")
+        locator = _mapping(evidence.get("locator"), f"{prefix}.evidence.locator")
+        raw_refs = locator.get("fact_refs")
+        if not isinstance(raw_refs, list) or not raw_refs:
+            raise StoreValidationError(
+                f"{prefix}.evidence.locator.fact_refs must be a nonempty array"
+            )
+
+        pointers: list[EvidencePointer] = []
+        seen_refs: set[str] = set()
+        for ref_index, raw_ref in enumerate(raw_refs):
+            ref_field = f"{prefix}.evidence.locator.fact_refs[{ref_index}]"
+            ref_id = _nonempty_str(raw_ref, ref_field)
+            if ref_id in seen_refs:
+                raise StoreValidationError(f"{ref_field} duplicates variable_id {ref_id!r}")
+            seen_refs.add(ref_id)
+
+            input_fact = returns_by_id.get(ref_id)
+            if input_fact is None:
+                raise StoreValidationError(f"{ref_field} references unknown variable_id {ref_id!r}")
+            if input_fact.get("ontology_key") != "perf.period_return":
+                raise StoreValidationError(
+                    f"returns[{ref_id}].ontology_key must be 'perf.period_return'"
+                )
+
+            input_evidence = _mapping(input_fact.get("evidence"), f"returns[{ref_id}].evidence")
+            source_id = _nonempty_str(
+                input_evidence.get("source_id"), f"returns[{ref_id}].evidence.source_id"
+            )
+            input_locator = _mapping(
+                input_evidence.get("locator"), f"returns[{ref_id}].evidence.locator"
+            )
+            page = input_locator.get("page")
+            if type(page) is not int or page < 0:
+                raise StoreValidationError(
+                    f"returns[{ref_id}].evidence.locator.page must be a nonnegative integer"
+                )
+            document_ref = input_evidence.get("document_ref")
+            if isinstance(document_ref, dict):
+                document_page = document_ref.get("page")
+                if type(document_page) is int and document_page != page:
+                    raise StoreValidationError(
+                        f"returns[{ref_id}]: locator.page={page} conflicts with "
+                        f"document_ref.page={document_page}"
+                    )
+
+            excerpt = input_evidence.get("excerpt")
+            if excerpt is not None and not isinstance(excerpt, str):
+                raise StoreValidationError(
+                    f"returns[{ref_id}].evidence.excerpt must be a string or null"
+                )
+
+            provenance = _mapping(input_fact.get("provenance"), f"returns[{ref_id}].provenance")
+            mirror = _mapping(provenance.get("mirror"), f"returns[{ref_id}].provenance.mirror")
+            blob_path = _nonempty_str(
+                mirror.get("blob_path"), f"returns[{ref_id}].provenance.mirror.blob_path"
+            )
+            resolved_path = _resolve_blob_path(
+                blob_path, root, f"returns[{ref_id}].provenance.mirror.blob_path"
+            )
+            existing_path = documents_by_id.get(source_id)
+            if existing_path is not None and existing_path != resolved_path:
+                raise StoreValidationError(
+                    f"conflicting blob_path for source {source_id!r}: "
+                    f"{existing_path!r} vs {resolved_path!r}"
+                )
+            documents_by_id[source_id] = resolved_path
+
+            pointers.append(
+                EvidencePointer(
+                    stable_id=source_id,
+                    page=page + 1,
+                    quote=excerpt or "",
+                )
+            )
+
+        records.append(
+            Record(
+                record_id=variable_id,
+                entity_ref=entity_ref,
+                period=f"{window_start} to {window_end}",
+                section=SECTION_NAME,
+                text=f"{label}: {value:.2%} ({len(pointers)} monthly returns)",
+                evidence=tuple(pointers),
+            )
+        )
+
+    documents = tuple(
+        Document(stable_id=source_id, path=path) for source_id, path in documents_by_id.items()
+    )
+    return Store(records=tuple(records), documents=documents)
