@@ -37,9 +37,15 @@ def _nonempty_str(value: Any, field: str) -> str:
 
 
 def _finite_number(value: Any, field: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise StoreValidationError(f"{field} must be a finite number")
-    return float(value)
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        raise StoreValidationError(f"{field} must be a finite number") from exc
+    if not math.isfinite(numeric):
+        raise StoreValidationError(f"{field} must be a finite number")
+    return numeric
 
 
 def _load_fact_set(raw_bytes: bytes, label: str) -> list[dict[str, Any]]:
@@ -146,6 +152,7 @@ def adapt_metric_facts(
 
         pointers: list[EvidencePointer] = []
         seen_refs: set[str] = set()
+        input_frequencies: set[Any] = set()
         for ref_index, raw_ref in enumerate(raw_refs):
             ref_field = f"{prefix}.evidence.locator.fact_refs[{ref_index}]"
             ref_id = _nonempty_str(raw_ref, ref_field)
@@ -160,6 +167,7 @@ def adapt_metric_facts(
                 raise StoreValidationError(
                     f"returns[{ref_id}].ontology_key must be 'perf.period_return'"
                 )
+            input_frequencies.add(input_fact.get("frequency"))
 
             input_evidence = _mapping(input_fact.get("evidence"), f"returns[{ref_id}].evidence")
             source_id = _nonempty_str(
@@ -212,13 +220,19 @@ def adapt_metric_facts(
                 )
             )
 
+        metric_frequency = fact.get("frequency")
+        returns_label = (
+            "monthly returns"
+            if input_frequencies == {"M"} and metric_frequency in (None, "M")
+            else "returns"
+        )
         records.append(
             Record(
                 record_id=variable_id,
                 entity_ref=entity_ref,
                 period=f"{window_start} to {window_end}",
                 section=SECTION_NAME,
-                text=f"{label}: {value:.2%} ({len(pointers)} monthly returns)",
+                text=f"{label}: {value:.2%} ({len(pointers)} {returns_label})",
                 evidence=tuple(pointers),
             )
         )

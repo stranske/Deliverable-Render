@@ -71,6 +71,8 @@ def _build_fixture(
     *,
     second_locator: dict[str, Any] | None = None,
     fact_refs_override: list[str] | None = None,
+    returns_frequency: str = "M",
+    metrics_frequency: str | None = "M",
 ) -> tuple[Path, Path, Path, Path, Path]:
     """Build two PDFs, a returns fact-set/v1 file, and a metrics fact-set/v1 file."""
     doc_root = tmp_path / "mirror"
@@ -101,7 +103,7 @@ def _build_fixture(
                 "document_id": f"document:{first_sha}",
                 "entity_ref": "fund:alpha_growth",
                 "period_end": "2024-01-31",
-                "frequency": "M",
+                "frequency": returns_frequency,
                 "value": r1,
                 "unit": "ratio_per_period",
                 "return_basis": "net",
@@ -127,7 +129,7 @@ def _build_fixture(
                 "document_id": f"document:{second_sha}",
                 "entity_ref": "fund:alpha_growth",
                 "period_end": "2024-02-29",
-                "frequency": "M",
+                "frequency": returns_frequency,
                 "value": r2,
                 "unit": "ratio_per_period",
                 "return_basis": "net",
@@ -156,7 +158,7 @@ def _build_fixture(
     # Compute the three window metrics from the two monthly returns.
     annual_return = ((1.0 + r1) * (1.0 + r2)) ** (12 / 2) - 1.0
     annual_vol = statistics.stdev([r1, r2]) * math.sqrt(12)
-    max_drawdown = r2  # Peak 1.02 to trough 1.02 * 0.99 gives -1.00% drawdown.
+    max_drawdown = -r2  # Peak 1.02 to trough 1.02 * 0.99 gives 1.00% drawdown.
 
     fact_refs = (
         fact_refs_override
@@ -167,7 +169,7 @@ def _build_fixture(
     def _metric_fact(
         variable_id: str, ontology_key: str, value: float, unit: str
     ) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": "tracked-variable/v1",
             "variable_id": variable_id,
             "ontology_key": ontology_key,
@@ -175,7 +177,6 @@ def _build_fixture(
             "entity_ref": "fund:alpha_growth",
             "window_start": "2024-01-31",
             "window_end": "2024-02-29",
-            "frequency": "M",
             "value": value,
             "unit": unit,
             "evidence": {
@@ -192,6 +193,9 @@ def _build_fixture(
                 "mirror": {},
             },
         }
+        if metrics_frequency is not None:
+            payload["frequency"] = metrics_frequency
+        return payload
 
     metrics_payload: dict[str, Any] = {
         "schema_version": "fact-set/v1",
@@ -223,12 +227,11 @@ def test_each_metric_links_to_every_input_page(tmp_path: Path) -> None:
     assert len(store.records) == 3
     assert all(record.section == "Return statistics" for record in store.records)
     assert all(record.period == "2024-01-31 to 2024-02-29" for record in store.records)
-    assert [record.text.split(":", 1)[0] for record in store.records] == [
-        "Annual return",
-        "Annual volatility",
-        "Maximum drawdown",
+    assert [record.text for record in store.records] == [
+        "Annual return: 6.03% (2 monthly returns)",
+        "Annual volatility: 7.35% (2 monthly returns)",
+        "Maximum drawdown: 1.00% (2 monthly returns)",
     ]
-    assert all("(2 monthly returns)" in record.text for record in store.records)
 
     html = render_html(
         store,
@@ -237,6 +240,8 @@ def test_each_metric_links_to_every_input_page(tmp_path: Path) -> None:
             document_url_template="file://{path}#page={page}",
         ),
     )
+    for record in store.records:
+        assert record.text in html
     parser = _RecordRowLinks()
     parser.feed(html)
 
@@ -355,3 +360,150 @@ def test_render_metrics_command_reports_errors_and_honors_force(
 
     # Overwrites when --force is passed.
     assert render_metrics_main([*argv, "--force"]) == 0
+
+
+def test_non_monthly_returns_use_frequency_neutral_label(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path,
+        returns_frequency="D",
+        metrics_frequency="D",
+    )
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert [record.text for record in store.records] == [
+        "Annual return: 6.03% (2 returns)",
+        "Annual volatility: 7.35% (2 returns)",
+        "Maximum drawdown: 1.00% (2 returns)",
+    ]
+
+
+def _rewrite_returns_and_resign_metrics(
+    returns_path: Path, metrics_path: Path, returns_payload: dict[str, Any]
+) -> None:
+    returns_raw = _write_json(returns_path, returns_payload)
+    returns_sha = hashlib.sha256(returns_raw).hexdigest()
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["document_id"] = f"document:{returns_sha}"
+    _write_json(metrics_path, metrics_payload)
+
+
+@pytest.mark.parametrize(
+    "bad_value_json",
+    ["null", "true", "false", "NaN", "Infinity", "-Infinity", "1" + "0" * 400],
+)
+def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_json: str) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["value"] = "__BAD_VALUE__"
+    raw = json.dumps(metrics_payload, indent=2).replace('"__BAD_VALUE__"', bad_value_json, 1)
+    metrics_path.write_text(raw + "\n", encoding="utf-8")
+
+    with pytest.raises(StoreValidationError):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+@pytest.mark.parametrize(
+    "bad_blob_path",
+    [
+        "/etc/passwd",
+        "../outside.pdf",
+        "C:/outside/letter.pdf",
+        r"blobs\jan_2024_letter.pdf",
+    ],
+)
+def test_unsafe_blob_paths_are_refused(tmp_path: Path, bad_blob_path: str) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["provenance"]["mirror"]["blob_path"] = bad_blob_path
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+
+    with pytest.raises(StoreValidationError, match="blob_path"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_escaping_symlink_blob_path_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    outside_pdf = tmp_path / "outside.pdf"
+    outside_pdf.write_bytes(b"%PDF-1.4\n% outside\n")
+    escape_link = doc_root / "blobs" / "escape.pdf"
+    escape_link.symlink_to(outside_pdf)
+
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["provenance"]["mirror"]["blob_path"] = "blobs/escape.pdf"
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+
+    with pytest.raises(StoreValidationError, match="resolves outside document_root"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> None:
+    # Duplicate variable_id in returns file.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "dup-return-id")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][1]["variable_id"] = returns_payload["facts"][0]["variable_id"]
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match="Duplicate variable_id"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    # Duplicate fact_refs entry in a metric fact.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path / "dup-fact-ref",
+        fact_refs_override=["var:ret-2024-01", "var:ret-2024-01"],
+    )
+    with pytest.raises(StoreValidationError, match="duplicates variable_id"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    # Duplicate variable_id across metric records.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "dup-metric-id")
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][1]["variable_id"] = metrics_payload["facts"][0]["variable_id"]
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="Duplicate record_id"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    # Conflicting blob_path for the same source_id.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "conflict-source-path")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][1]["evidence"]["source_id"] = returns_payload["facts"][0]["evidence"][
+        "source_id"
+    ]
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match="conflicting blob_path"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    # Conflicting document_ref.page vs locator.page.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "conflict-doc-page")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["evidence"]["document_ref"] = {"page": 3}
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match="conflicts with document_ref.page"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_render_metrics_cli_validation_failure_publishes_no_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["value"] = "__OVERFLOW__"
+    raw = json.dumps(metrics_payload, indent=2).replace('"__OVERFLOW__"', "1" + "0" * 400, 1)
+    metrics_path.write_text(raw + "\n", encoding="utf-8")
+
+    output_path = tmp_path / "should-not-exist.html"
+    exit_code = render_metrics_main(
+        [
+            "--metrics",
+            str(metrics_path),
+            "--returns",
+            str(returns_path),
+            "--document-root",
+            str(doc_root),
+            "--out",
+            str(output_path),
+        ]
+    )
+
+    assert exit_code == 2
+    assert "render-metrics:" in capsys.readouterr().err
+    assert not output_path.exists()
