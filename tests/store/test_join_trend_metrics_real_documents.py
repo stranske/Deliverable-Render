@@ -181,6 +181,11 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
         ),
         (
             1,
+            lambda fact: fact.update({"unit": "ratio"}),
+            "metrics.facts[1].unit",
+        ),
+        (
+            1,
             lambda fact: fact.update({"value": -0.13414272927811563}),
             "metrics.facts[1].value",
         ),
