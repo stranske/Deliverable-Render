@@ -156,12 +156,12 @@ def adapt_metric_facts(
                 f"{prefix} ({variable_id}): evidence.source_id {metric_source_id!r} does not "
                 f"match document_id {document_id!r} (returns file digest {expected_source_id!r})"
             )
-        metric_provenance = fact.get("provenance")
-        if metric_provenance is not None:
-            metric_prov_map = _mapping(metric_provenance, f"{prefix}.provenance")
-            metric_prov_doc = metric_prov_map.get("document")
-            if metric_prov_doc is not None:
-                metric_prov_doc_map = _mapping(metric_prov_doc, f"{prefix}.provenance.document")
+        if "provenance" in fact:
+            metric_prov_map = _mapping(fact.get("provenance"), f"{prefix}.provenance")
+            if "document" in metric_prov_map:
+                metric_prov_doc_map = _mapping(
+                    metric_prov_map.get("document"), f"{prefix}.provenance.document"
+                )
                 if "source_id" in metric_prov_doc_map:
                     prov_source_id = _nonempty_str(
                         metric_prov_doc_map.get("source_id"),
@@ -250,10 +250,9 @@ def adapt_metric_facts(
                         f"returns[{ref_id}]: provenance.document.source_id {prov_source_id!r} "
                         f"conflicts with evidence.source_id {source_id!r}"
                     )
-            prov_locator = prov_doc.get("locator")
-            if prov_locator is not None:
+            if "locator" in prov_doc:
                 prov_locator_map = _mapping(
-                    prov_locator, f"returns[{ref_id}].provenance.document.locator"
+                    prov_doc.get("locator"), f"returns[{ref_id}].provenance.document.locator"
                 )
                 if "page" in prov_locator_map:
                     prov_page = prov_locator_map.get("page")

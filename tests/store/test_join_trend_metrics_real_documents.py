@@ -186,6 +186,7 @@ def _write_resigned_copies(
     [
         "metric_wrong_fact_ref",
         "metric_zero_source_id",
+        "metric_zero_provenance_source_id",
         "returns_september_page_conflict",
         "returns_september_page_anchor_conflict",
         "returns_september_wrong_fact_ref",
@@ -225,6 +226,15 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         )
         mutated_metrics = _load(metrics_copy)
         mutated_metrics["facts"][0]["evidence"]["source_id"] = "0" * 64
+        _write_json(metrics_copy, mutated_metrics)
+    elif case == "metric_zero_provenance_source_id":
+        expected_fact = metrics_payload["facts"][0]["variable_id"]
+        expected_fields = ("provenance.document.source_id", "document_id")
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+        mutated_metrics = _load(metrics_copy)
+        mutated_metrics["facts"][0]["provenance"]["document"]["source_id"] = "0" * 64
         _write_json(metrics_copy, mutated_metrics)
     elif case == "returns_september_page_conflict":
         expected_fact = september_fact["variable_id"]

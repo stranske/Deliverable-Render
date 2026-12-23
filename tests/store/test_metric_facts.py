@@ -277,8 +277,14 @@ def test_unknown_fact_ref_is_refused(tmp_path: Path) -> None:
         fact_refs_override=["var:ret-2024-01", "var:ret-missing"],
     )
 
-    with pytest.raises(StoreValidationError, match="unknown variable_id"):
+    with pytest.raises(StoreValidationError) as exc_info:
         adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert "evidence.locator.fact_refs[1]" in message
+    assert "unknown variable_id" in message
+    assert "var:ret-missing" in message
+    assert "evidence.fact_ref" not in message
 
 
 def test_mismatched_singular_metric_fact_ref_is_refused(tmp_path: Path) -> None:
@@ -296,6 +302,46 @@ def test_mismatched_singular_metric_fact_ref_is_refused(tmp_path: Path) -> None:
     assert first_id in message
     assert "evidence.fact_ref" in message
     assert "variable_id" in message
+    assert "locator.fact_refs" not in message
+    assert "unknown variable_id" not in message
+
+
+def test_singular_binding_checks_run_before_plural_fact_refs(tmp_path: Path) -> None:
+    # Mismatched singular evidence.fact_ref fails before plural locator.fact_refs resolution.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path / "fact-ref-first",
+        fact_refs_override=["var:ret-2024-01", "var:ret-missing"],
+    )
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["evidence"]["fact_ref"] = metrics_payload["facts"][1]["variable_id"]
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "evidence.fact_ref" in message
+    assert "unknown variable_id" not in message
+
+    # Zeroed evidence.source_id also fails before plural locator.fact_refs resolution.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path / "source-id-first",
+        fact_refs_override=["var:ret-2024-01", "var:ret-missing"],
+    )
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["evidence"]["source_id"] = "0" * 64
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "evidence.source_id" in message
+    assert "unknown variable_id" not in message
 
 
 def test_zeroed_metric_source_digest_is_refused(tmp_path: Path) -> None:
@@ -599,6 +645,29 @@ def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> N
     assert first_ret_id in message
     assert "provenance.document.source_id" in message
     assert "evidence.source_id" in message
+
+    # Invalid provenance.document.locator (null) or non-integer page on a return fact.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "null-prov-locator")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["provenance"]["document"]["locator"] = None
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match=r"provenance\.document\.locator"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "bad-prov-page")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["provenance"]["document"]["locator"]["page"] = -1
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match=r"provenance\.document\.locator\.page"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    # Explicit null provenance on a metric fact is rejected rather than silently skipped.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "null-metric-prov")
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["provenance"] = None
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.provenance"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
 def test_render_metrics_cli_validation_failure_publishes_no_output(
