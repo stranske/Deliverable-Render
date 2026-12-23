@@ -439,6 +439,11 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
             lambda fact: fact.update({"value": -0.05702152000000005}),
             r"metrics\.facts\[2\]\.value.*non_negative",
         ),
+        (
+            2,
+            lambda fact: fact.update({"unit": "percent"}),
+            r"metrics\.facts\[2\]\.unit.*canonical_unit",
+        ),
     ],
 )
 def test_invalid_metric_unit_or_sign_are_refused(

@@ -184,6 +184,11 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
             lambda fact: fact.update({"value": -0.05702152000000005}),
             "metrics.facts[2].value",
         ),
+        (
+            2,
+            lambda fact: fact.update({"unit": "percent"}),
+            "metrics.facts[2].unit",
+        ),
     ],
 )
 def test_real_document_metrics_cli_refuses_invalid_unit_or_sign(
