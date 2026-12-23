@@ -251,9 +251,30 @@ def test_committed_upstream_files_match_pins() -> None:
     for fact in metric_facts:
         assert fact["document_id"] == f"document:{returns_sha}"
 
-    assert metric_facts[0]["unit"] == "ratio_per_year"
-    assert metric_facts[1]["unit"] == "ratio_per_year"
-    assert metric_facts[2]["unit"] == "ratio"
+    pinned_metric_fields = [
+        {
+            "ontology_key": "perf.annual_return",
+            "value": 0.3102503393651732,
+            "unit": "ratio_per_year",
+        },
+        {
+            "ontology_key": "perf.annual_volatility",
+            "value": 0.13414272927811563,
+            "unit": "ratio_per_year",
+        },
+        {
+            "ontology_key": "perf.max_drawdown",
+            "value": 0.05702152000000005,
+            "unit": "ratio",
+        },
+    ]
+    for fact, expected in zip(metric_facts, pinned_metric_fields, strict=True):
+        assert fact["ontology_key"] == expected["ontology_key"]
+        assert fact["value"] == expected["value"]
+        assert fact["unit"] == expected["unit"]
+        if expected["ontology_key"] != "perf.annual_return":
+            assert fact["value"] >= 0
+
     adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
 
