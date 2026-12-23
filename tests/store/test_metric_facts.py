@@ -454,6 +454,11 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
             lambda fact: fact.update({"unit": "percent"}),
             r"metrics\.facts\[2\]\.unit.*canonical_unit",
         ),
+        (
+            2,
+            lambda fact: fact.update({"unit": "ratio_per_year"}),
+            r"metrics\.facts\[2\]\.unit.*canonical_unit",
+        ),
     ],
 )
 def test_invalid_metric_unit_or_sign_are_refused(
@@ -485,6 +490,19 @@ def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path)
         "Annual volatility: 0.00% (2 monthly returns)",
         "Maximum drawdown: 0.00% (2 monthly returns)",
     ]
+
+
+def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["value"] = -0.05
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    texts = [record.text for record in store.records]
+    assert texts[0] == "Annual return: -5.00% (12 monthly returns)"
+    assert texts[1] == "Annual volatility: 13.41% (12 monthly returns)"
+    assert texts[2] == "Maximum drawdown: 5.70% (12 monthly returns)"
 
 
 @pytest.mark.parametrize(
