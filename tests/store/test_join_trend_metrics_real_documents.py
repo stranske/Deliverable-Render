@@ -35,13 +35,15 @@ APRIL_LINK_SUFFIX = "/source/frtib-ipr-2026-04.pdf#page=6"
 
 
 class _RecordRowLinks(HTMLParser):
-    """Collect hrefs grouped by record_id from rendered record-list table rows."""
+    """Collect rendered record-row cells and hrefs grouped by record ID."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.links_by_record: dict[str, list[str]] = {}
+        self.row_cells: list[list[str]] = []
         self._in_record_row = False
         self._in_row_header = False
+        self._cell_parts: list[str] | None = None
         self._current_record_id: str | None = None
         self._header_parts: list[str] = []
 
@@ -50,12 +52,15 @@ class _RecordRowLinks(HTMLParser):
         if tag == "tr" and attr_map.get("class") == "record-row":
             self._in_record_row = True
             self._current_record_id = None
+            self.row_cells.append([])
             return
         if not self._in_record_row:
             return
         if tag == "th" and attr_map.get("scope") == "row":
             self._in_row_header = True
             self._header_parts = []
+        elif tag == "td":
+            self._cell_parts = []
         elif tag == "a" and self._current_record_id is not None:
             href = attr_map.get("href")
             if href is not None:
@@ -64,6 +69,8 @@ class _RecordRowLinks(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._in_row_header:
             self._header_parts.append(data)
+        if self._cell_parts is not None:
+            self._cell_parts.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "th" and self._in_row_header:
@@ -71,6 +78,9 @@ class _RecordRowLinks(HTMLParser):
             self._current_record_id = record_id
             self.links_by_record.setdefault(record_id, [])
             self._in_row_header = False
+        elif tag == "td" and self._cell_parts is not None:
+            self.row_cells[-1].append("".join(self._cell_parts).strip())
+            self._cell_parts = None
         elif tag == "tr" and self._in_record_row:
             self._in_record_row = False
             self._current_record_id = None
@@ -107,6 +117,9 @@ def test_real_document_metrics_link_every_return_page() -> None:
     parser = _RecordRowLinks()
     parser.feed(html)
     assert set(parser.links_by_record) == {record.record_id for record in store.records}
+    assert len(parser.row_cells) == len(store.records)
+    for cells in parser.row_cells:
+        assert cells[:2] == ["fund:tsp_c_fund", "2025-05-31 to 2026-04-30"]
 
     expected_other_months = {
         f"frtib-ipr-{month}.pdf"
