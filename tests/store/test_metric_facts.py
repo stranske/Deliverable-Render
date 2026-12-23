@@ -281,6 +281,55 @@ def test_unknown_fact_ref_is_refused(tmp_path: Path) -> None:
         adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
+def test_mismatched_singular_metric_fact_ref_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    next_id = metrics_payload["facts"][1]["variable_id"]
+    metrics_payload["facts"][0]["evidence"]["fact_ref"] = next_id
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "evidence.fact_ref" in message
+    assert "variable_id" in message
+
+
+def test_zeroed_metric_source_digest_is_refused(tmp_path: Path) -> None:
+    # Zeroed evidence.source_id with a valid outer document_id digest.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "evidence-source")
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["evidence"]["source_id"] = "0" * 64
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "evidence.source_id" in message
+    assert "document_id" in message
+
+    # Zeroed provenance.document.source_id with a valid outer document_id digest.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "prov-source")
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["provenance"]["document"]["source_id"] = "0" * 64
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "provenance.document.source_id" in message
+    assert "document_id" in message
+
+
 def test_spreadsheet_evidence_is_refused(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root, _, _ = _build_fixture(
         tmp_path,
@@ -385,6 +434,8 @@ def _rewrite_returns_and_resign_metrics(
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
     for fact in metrics_payload["facts"]:
         fact["document_id"] = f"document:{returns_sha}"
+        fact["evidence"]["source_id"] = returns_sha
+        fact["provenance"]["document"]["source_id"] = returns_sha
     _write_json(metrics_path, metrics_payload)
 
 
@@ -458,6 +509,7 @@ def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> N
     metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "dup-metric-id")
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
     metrics_payload["facts"][1]["variable_id"] = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][1]["evidence"]["fact_ref"] = metrics_payload["facts"][0]["variable_id"]
     _write_json(metrics_path, metrics_payload)
     with pytest.raises(StoreValidationError, match="Duplicate record_id"):
         adapt_metric_facts(metrics_path, returns_path, doc_root)
@@ -465,9 +517,10 @@ def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> N
     # Conflicting blob_path for the same source_id.
     metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "conflict-source-path")
     returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
-    returns_payload["facts"][1]["evidence"]["source_id"] = returns_payload["facts"][0]["evidence"][
-        "source_id"
-    ]
+    first_source_id = returns_payload["facts"][0]["evidence"]["source_id"]
+    returns_payload["facts"][1]["document_id"] = f"document:{first_source_id}"
+    returns_payload["facts"][1]["evidence"]["source_id"] = first_source_id
+    returns_payload["facts"][1]["provenance"]["document"]["source_id"] = first_source_id
     _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
     with pytest.raises(StoreValidationError, match="conflicting blob_path"):
         adapt_metric_facts(metrics_path, returns_path, doc_root)
@@ -479,6 +532,73 @@ def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> N
     _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
     with pytest.raises(StoreValidationError, match="conflicts with document_ref.page"):
         adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    # Conflicting provenance.document.locator.page vs evidence.locator.page.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "conflict-prov-page")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    returns_payload["facts"][0]["evidence"]["locator"]["page"] = 8
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "evidence.locator.page" in message
+    assert "provenance.document.locator.page" in message
+
+    # Conflicting provenance.mirror.page_anchor vs evidence.locator.page.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "conflict-page-anchor")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    returns_payload["facts"][0]["evidence"]["locator"]["page"] = 8
+    returns_payload["facts"][0]["provenance"]["document"]["locator"]["page"] = 8
+    returns_payload["facts"][0]["provenance"]["mirror"]["page_anchor"] = "#page=1"
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "evidence.locator.page" in message
+    assert "provenance.mirror.page_anchor" in message
+
+    # Mismatched singular evidence.fact_ref on a return fact.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "wrong-ret-fact-ref")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    returns_payload["facts"][0]["evidence"]["fact_ref"] = returns_payload["facts"][1]["variable_id"]
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "evidence.fact_ref" in message
+    assert "variable_id" in message
+
+    # Zeroed evidence.source_id on a return fact with unchanged document_id.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "zero-ret-source-id")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    returns_payload["facts"][0]["evidence"]["source_id"] = "0" * 64
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "evidence.source_id" in message
+    assert "document_id" in message
+
+    # Conflicting provenance.document.source_id on a return fact.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "conflict-ret-prov-src")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    returns_payload["facts"][0]["provenance"]["document"]["source_id"] = "0" * 64
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "provenance.document.source_id" in message
+    assert "evidence.source_id" in message
 
 
 def test_render_metrics_cli_validation_failure_publishes_no_output(

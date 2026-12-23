@@ -100,7 +100,8 @@ def adapt_metric_facts(
     root = Path(document_root).resolve()
 
     returns_bytes = returns_file.read_bytes()
-    expected_document_id = f"document:{hashlib.sha256(returns_bytes).hexdigest()}"
+    expected_source_id = hashlib.sha256(returns_bytes).hexdigest()
+    expected_document_id = f"document:{expected_source_id}"
     returns_facts = _load_fact_set(returns_bytes, "returns file")
 
     returns_by_id: dict[str, dict[str, Any]] = {}
@@ -143,6 +144,35 @@ def adapt_metric_facts(
         evidence = _mapping(fact.get("evidence"), f"{prefix}.evidence")
         if evidence.get("method") != "computed":
             raise StoreValidationError(f"{prefix}.evidence.method must be 'computed'")
+        fact_ref = _nonempty_str(evidence.get("fact_ref"), f"{prefix}.evidence.fact_ref")
+        if fact_ref != variable_id:
+            raise StoreValidationError(
+                f"{prefix} ({variable_id}): evidence.fact_ref {fact_ref!r} does not match "
+                f"variable_id {variable_id!r}"
+            )
+        metric_source_id = _nonempty_str(evidence.get("source_id"), f"{prefix}.evidence.source_id")
+        if metric_source_id != expected_source_id:
+            raise StoreValidationError(
+                f"{prefix} ({variable_id}): evidence.source_id {metric_source_id!r} does not "
+                f"match document_id {document_id!r} (returns file digest {expected_source_id!r})"
+            )
+        metric_provenance = fact.get("provenance")
+        if metric_provenance is not None:
+            metric_prov_map = _mapping(metric_provenance, f"{prefix}.provenance")
+            metric_prov_doc = metric_prov_map.get("document")
+            if metric_prov_doc is not None:
+                metric_prov_doc_map = _mapping(metric_prov_doc, f"{prefix}.provenance.document")
+                if "source_id" in metric_prov_doc_map:
+                    prov_source_id = _nonempty_str(
+                        metric_prov_doc_map.get("source_id"),
+                        f"{prefix}.provenance.document.source_id",
+                    )
+                    if prov_source_id != expected_source_id:
+                        raise StoreValidationError(
+                            f"{prefix} ({variable_id}): provenance.document.source_id "
+                            f"{prov_source_id!r} does not match document_id {document_id!r} "
+                            f"(returns file digest {expected_source_id!r})"
+                        )
         locator = _mapping(evidence.get("locator"), f"{prefix}.evidence.locator")
         raw_refs = locator.get("fact_refs")
         if not isinstance(raw_refs, list) or not raw_refs:
@@ -170,9 +200,25 @@ def adapt_metric_facts(
             input_frequencies.add(input_fact.get("frequency"))
 
             input_evidence = _mapping(input_fact.get("evidence"), f"returns[{ref_id}].evidence")
+            input_fact_ref = _nonempty_str(
+                input_evidence.get("fact_ref"), f"returns[{ref_id}].evidence.fact_ref"
+            )
+            if input_fact_ref != ref_id:
+                raise StoreValidationError(
+                    f"returns[{ref_id}]: evidence.fact_ref {input_fact_ref!r} does not match "
+                    f"variable_id {ref_id!r}"
+                )
             source_id = _nonempty_str(
                 input_evidence.get("source_id"), f"returns[{ref_id}].evidence.source_id"
             )
+            input_document_id = _nonempty_str(
+                input_fact.get("document_id"), f"returns[{ref_id}].document_id"
+            )
+            if input_document_id != f"document:{source_id}":
+                raise StoreValidationError(
+                    f"returns[{ref_id}]: evidence.source_id {source_id!r} does not match "
+                    f"document_id {input_document_id!r}"
+                )
             input_locator = _mapping(
                 input_evidence.get("locator"), f"returns[{ref_id}].evidence.locator"
             )
@@ -190,14 +236,57 @@ def adapt_metric_facts(
                         f"document_ref.page={document_page}"
                     )
 
+            provenance = _mapping(input_fact.get("provenance"), f"returns[{ref_id}].provenance")
+            prov_doc = _mapping(
+                provenance.get("document"), f"returns[{ref_id}].provenance.document"
+            )
+            if "source_id" in prov_doc:
+                prov_source_id = _nonempty_str(
+                    prov_doc.get("source_id"),
+                    f"returns[{ref_id}].provenance.document.source_id",
+                )
+                if prov_source_id != source_id:
+                    raise StoreValidationError(
+                        f"returns[{ref_id}]: provenance.document.source_id {prov_source_id!r} "
+                        f"conflicts with evidence.source_id {source_id!r}"
+                    )
+            prov_locator = prov_doc.get("locator")
+            if prov_locator is not None:
+                prov_locator_map = _mapping(
+                    prov_locator, f"returns[{ref_id}].provenance.document.locator"
+                )
+                if "page" in prov_locator_map:
+                    prov_page = prov_locator_map.get("page")
+                    if type(prov_page) is not int or prov_page < 0:
+                        raise StoreValidationError(
+                            f"returns[{ref_id}].provenance.document.locator.page must be a "
+                            "nonnegative integer"
+                        )
+                    if prov_page != page:
+                        raise StoreValidationError(
+                            f"returns[{ref_id}]: evidence.locator.page={page} conflicts with "
+                            f"provenance.document.locator.page={prov_page}"
+                        )
+
             excerpt = input_evidence.get("excerpt")
             if excerpt is not None and not isinstance(excerpt, str):
                 raise StoreValidationError(
                     f"returns[{ref_id}].evidence.excerpt must be a string or null"
                 )
 
-            provenance = _mapping(input_fact.get("provenance"), f"returns[{ref_id}].provenance")
             mirror = _mapping(provenance.get("mirror"), f"returns[{ref_id}].provenance.mirror")
+            if "page_anchor" in mirror:
+                page_anchor = _nonempty_str(
+                    mirror.get("page_anchor"),
+                    f"returns[{ref_id}].provenance.mirror.page_anchor",
+                )
+                expected_page_anchor = f"#page={page + 1}"
+                if page_anchor != expected_page_anchor:
+                    raise StoreValidationError(
+                        f"returns[{ref_id}]: evidence.locator.page={page} conflicts with "
+                        f"provenance.mirror.page_anchor={page_anchor!r} "
+                        f"(expected {expected_page_anchor!r})"
+                    )
             blob_path = _nonempty_str(
                 mirror.get("blob_path"), f"returns[{ref_id}].provenance.mirror.blob_path"
             )

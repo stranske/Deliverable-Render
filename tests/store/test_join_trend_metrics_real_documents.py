@@ -15,6 +15,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from deliverable_render.cli.render_metrics import main as render_metrics_main
 from deliverable_render.html import RenderSpec, render_html
 from deliverable_render.store.metric_facts import adapt_metric_facts
 
@@ -32,6 +35,7 @@ EXPECTED_TEXTS = [
     "Maximum drawdown: 5.70% (12 monthly returns)",
 ]
 APRIL_LINK_SUFFIX = "/source/frtib-ipr-2026-04.pdf#page=6"
+SEPTEMBER_LINK_SUFFIX = "/source/frtib-ipr-2025-09.pdf#page=1"
 
 
 class _RecordRowLinks(HTMLParser):
@@ -142,6 +146,8 @@ def test_real_document_metrics_link_every_return_page() -> None:
         assert len(hrefs) == 12
         april = [href for href in hrefs if href.endswith(APRIL_LINK_SUFFIX)]
         assert len(april) == 1
+        september = [href for href in hrefs if href.endswith(SEPTEMBER_LINK_SUFFIX)]
+        assert len(september) == 1
         others = [href for href in hrefs if not href.endswith(APRIL_LINK_SUFFIX)]
         assert len(others) == 11
         other_files: set[str] = set()
@@ -150,6 +156,128 @@ def test_real_document_metrics_link_every_return_page() -> None:
             assert href.endswith(".pdf#page=1")
             other_files.add(href.rsplit("/", 1)[1].removesuffix("#page=1"))
         assert other_files == expected_other_months
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> bytes:
+    raw = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    path.write_bytes(raw)
+    return raw
+
+
+def _write_resigned_copies(
+    work_dir: Path,
+    returns_payload: dict[str, Any],
+    metrics_payload: dict[str, Any],
+) -> tuple[Path, Path]:
+    returns_copy = work_dir / "returns-facts.json"
+    returns_raw = _write_json(returns_copy, returns_payload)
+    returns_sha = hashlib.sha256(returns_raw).hexdigest()
+    for fact in metrics_payload["facts"]:
+        fact["document_id"] = f"document:{returns_sha}"
+        fact["evidence"]["source_id"] = returns_sha
+        fact["provenance"]["document"]["source_id"] = returns_sha
+    metrics_copy = work_dir / "metrics-facts.json"
+    _write_json(metrics_copy, metrics_payload)
+    return metrics_copy, returns_copy
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "metric_wrong_fact_ref",
+        "metric_zero_source_id",
+        "returns_september_page_conflict",
+        "returns_september_page_anchor_conflict",
+        "returns_september_wrong_fact_ref",
+        "returns_september_zero_source_id",
+    ],
+)
+def test_altered_real_document_inputs_exit_2_before_publication(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+) -> None:
+    returns_payload = _load(RETURNS_PATH)
+    metrics_payload = _load(METRICS_PATH)
+    september_fact = next(
+        fact for fact in returns_payload["facts"] if fact["period_end"] == "2025-09-30"
+    )
+    april_fact = next(
+        fact for fact in returns_payload["facts"] if fact["period_end"] == "2026-04-30"
+    )
+
+    if case == "metric_wrong_fact_ref":
+        expected_fact = metrics_payload["facts"][0]["variable_id"]
+        expected_fields = ("evidence.fact_ref", "variable_id")
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+        mutated_metrics = _load(metrics_copy)
+        mutated_metrics["facts"][0]["evidence"]["fact_ref"] = mutated_metrics["facts"][1][
+            "variable_id"
+        ]
+        _write_json(metrics_copy, mutated_metrics)
+    elif case == "metric_zero_source_id":
+        expected_fact = metrics_payload["facts"][0]["variable_id"]
+        expected_fields = ("evidence.source_id", "document_id")
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+        mutated_metrics = _load(metrics_copy)
+        mutated_metrics["facts"][0]["evidence"]["source_id"] = "0" * 64
+        _write_json(metrics_copy, mutated_metrics)
+    elif case == "returns_september_page_conflict":
+        expected_fact = september_fact["variable_id"]
+        expected_fields = ("evidence.locator.page", "provenance.document.locator.page")
+        september_fact["evidence"]["locator"]["page"] = 8
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+    elif case == "returns_september_page_anchor_conflict":
+        expected_fact = september_fact["variable_id"]
+        expected_fields = ("evidence.locator.page", "provenance.mirror.page_anchor")
+        september_fact["evidence"]["locator"]["page"] = 8
+        september_fact["provenance"]["document"]["locator"]["page"] = 8
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+    elif case == "returns_september_wrong_fact_ref":
+        expected_fact = september_fact["variable_id"]
+        expected_fields = ("evidence.fact_ref", "variable_id")
+        september_fact["evidence"]["fact_ref"] = april_fact["variable_id"]
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+    else:
+        assert case == "returns_september_zero_source_id"
+        expected_fact = september_fact["variable_id"]
+        expected_fields = ("evidence.source_id", "document_id")
+        september_fact["evidence"]["source_id"] = "0" * 64
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+
+    output_path = tmp_path / "should-not-exist.html"
+    exit_code = render_metrics_main(
+        [
+            "--metrics",
+            str(metrics_copy),
+            "--returns",
+            str(returns_copy),
+            "--document-root",
+            str(DOCUMENT_ROOT),
+            "--out",
+            str(output_path),
+        ]
+    )
+
+    assert exit_code == 2
+    assert not output_path.exists()
+    stderr = capsys.readouterr().err
+    assert "render-metrics:" in stderr
+    assert expected_fact in stderr
+    for field in expected_fields:
+        assert field in stderr
 
 
 def test_committed_upstream_files_match_pins() -> None:
