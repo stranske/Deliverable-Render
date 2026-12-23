@@ -1,0 +1,535 @@
+{
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 3.65,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:04fad36aea4100d3a9b188b580966a9a0b3b6adbcd5e4a74de7a3705b8a2d56d",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:f8223fd6f760068a312529e29df779fd3ded92b1b65d2e46e6f765191715dd70",
+        "excerpt": "TSP Fund (Net) 1.09% 3.65% 2.04% 3.16%",
+        "fact_ref": "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "04fad36aea4100d3a9b188b580966a9a0b3b6adbcd5e4a74de7a3705b8a2d56d"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-09-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "04fad36aea4100d3a9b188b580966a9a0b3b6adbcd5e4a74de7a3705b8a2d56d"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-09.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0365,
+      "value_text": "3.65%",
+      "variable_id": "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 10.49,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:0de934b4fb4b727ef6a4597417563d345cd63e81a759416446ad4e440ca3aa39",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:8579cda1bc97f22c17489bff6f28773d0c54d6b245708c44cc6bce18d4331acd",
+        "excerpt": "TSP Fund (Net) 0.12% 10.49% 9.96% 9.11%",
+        "fact_ref": "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143",
+        "locator": {
+          "page": 5
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "0de934b4fb4b727ef6a4597417563d345cd63e81a759416446ad4e440ca3aa39"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2026-04-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 5
+          },
+          "source_id": "0de934b4fb4b727ef6a4597417563d345cd63e81a759416446ad4e440ca3aa39"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2026-04.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=6"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.1049,
+      "value_text": "10.49%",
+      "variable_id": "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": -4.98,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:15f3ca0d10d9cf612eb8efb00bbabbc7e4c61e7838ea5c8fff7c8b7e9ea78454",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:017d770216bc9dfa43b9b0be952fcbcc99b7fe04911bb9690c1c1c95500bdcc0",
+        "excerpt": "TSP Fund (Net) -1.77% -4.98% -4.58% -9.35%",
+        "fact_ref": "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "15f3ca0d10d9cf612eb8efb00bbabbc7e4c61e7838ea5c8fff7c8b7e9ea78454"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2026-03-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "15f3ca0d10d9cf612eb8efb00bbabbc7e4c61e7838ea5c8fff7c8b7e9ea78454"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2026-03.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0498,
+      "value_text": "-4.98%",
+      "variable_id": "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 2.24,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:1a34f2ed5074ef0edd8a67e7cc3e43d4bddfd723420304d61179993e9fb56344",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:ae9044de80335921a44450c881dd76348c7dad5c1095c6b2bb7887d2a009038e",
+        "excerpt": "TSP Fund (Net) -0.25% 2.24% 2.53% -1.52%",
+        "fact_ref": "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "1a34f2ed5074ef0edd8a67e7cc3e43d4bddfd723420304d61179993e9fb56344"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-07-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "1a34f2ed5074ef0edd8a67e7cc3e43d4bddfd723420304d61179993e9fb56344"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-07.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0224,
+      "value_text": "2.24%",
+      "variable_id": "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 0.06,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:1954c9812dd266c74d2274ad236f10f3aa34d966a8a3b3785dcee1213eaffb16",
+        "excerpt": "TSP Fund (Net) -0.26% 0.06% -0.53% 3.04%",
+        "fact_ref": "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-12-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "3c5b44dd3b4f1317c90ee295d162b4469c0d60371c131f2c30e29cbc6fbe4a5c"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-12.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0006,
+      "value_text": "0.06%",
+      "variable_id": "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": -0.76,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:4fbd974c0ca33e7890de2c25f22f32d2c3d1b5087f374e24542725f2af7d66a2",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:04565351e4670d03adca793401137ccb86fe4ece9338e5470d17f1914e6ef5d9",
+        "excerpt": "TSP Fund (Net) 1.63% -0.76% 1.08% 6.05%",
+        "fact_ref": "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "4fbd974c0ca33e7890de2c25f22f32d2c3d1b5087f374e24542725f2af7d66a2"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2026-02-28",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "4fbd974c0ca33e7890de2c25f22f32d2c3d1b5087f374e24542725f2af7d66a2"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2026-02.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": -0.0076,
+      "value_text": "-0.76%",
+      "variable_id": "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 6.29,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:934dc3922fabb89b8f45a69367815f987ae5b70f187fb83c78f21a42951caa05",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:0f088acf784f078f4f1d8f640b09e90ab332440ab1450a1b88f1149cb7a83ef3",
+        "excerpt": "TSP Fund (Net) -0.71% 6.29% 7.21% 4.97%",
+        "fact_ref": "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "934dc3922fabb89b8f45a69367815f987ae5b70f187fb83c78f21a42951caa05"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-05-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "934dc3922fabb89b8f45a69367815f987ae5b70f187fb83c78f21a42951caa05"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-05.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0629,
+      "value_text": "6.29%",
+      "variable_id": "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 0.24,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:a97e97fb8b0219475749b904be437dcceb1d5ce6268fba22845f77fac4925ed2",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:81df387a7eabfe9bb636c50ca41b2400fd3e9d9788725c8a71b6255c37b46247",
+        "excerpt": "TSP Fund (Net) 0.64% 0.24% -0.45% 0.42%",
+        "fact_ref": "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "a97e97fb8b0219475749b904be437dcceb1d5ce6268fba22845f77fac4925ed2"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-11-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "a97e97fb8b0219475749b904be437dcceb1d5ce6268fba22845f77fac4925ed2"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-11.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0024,
+      "value_text": "0.24%",
+      "variable_id": "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 2.34,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:c181a628667cf6814fe497378f5c67ddb34bfcb9aa6b26bb56623315f51bfd28",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:af0adfc9d708de61e64a574e4f9e27482006e25d5e43473940fa8d93bf8b95ec",
+        "excerpt": "TSP Fund (Net) 0.62% 2.34% 1.16% 2.13%",
+        "fact_ref": "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "c181a628667cf6814fe497378f5c67ddb34bfcb9aa6b26bb56623315f51bfd28"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-10-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "c181a628667cf6814fe497378f5c67ddb34bfcb9aa6b26bb56623315f51bfd28"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-10.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0234,
+      "value_text": "2.34%",
+      "variable_id": "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 2.03,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:c2b6cbfc25297b5fce1ce3f98dff3bb48e60c46209a13810aeb8d1a92898bc13",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:93a1e21b8194b983cc2847ef5bcfbc241e9ce209e863e3607fbc40e903657069",
+        "excerpt": "TSP Fund (Net) 1.19% 2.03% 4.08% 3.95%",
+        "fact_ref": "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "c2b6cbfc25297b5fce1ce3f98dff3bb48e60c46209a13810aeb8d1a92898bc13"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-08-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "c2b6cbfc25297b5fce1ce3f98dff3bb48e60c46209a13810aeb8d1a92898bc13"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-08.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0203,
+      "value_text": "2.03%",
+      "variable_id": "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 1.45,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:d9e66baaa76e71d2cb979ab8fede7bcaca783b10023562192ee19edcbed465bb",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:f114ea2f2630741770c8a4ab56d91ac4122a6a30c9bef530399bdce4ff36ff7c",
+        "excerpt": "TSP Fund (Net) 0.20% 1.45% 2.41% 5.94%",
+        "fact_ref": "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "d9e66baaa76e71d2cb979ab8fede7bcaca783b10023562192ee19edcbed465bb"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2026-01-31",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "d9e66baaa76e71d2cb979ab8fede7bcaca783b10023562192ee19edcbed465bb"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2026-01.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0145,
+      "value_text": "1.45%",
+      "variable_id": "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40"
+    },
+    {
+      "as_reported_unit": "percent_per_period",
+      "as_reported_value": 5.08,
+      "confidence": null,
+      "currency": "USD",
+      "document_id": "document:e4d5bc93895cbf3b640d1382cd93eca2ed66265649c2319b1015509b9e4b4037",
+      "entity_ref": "fund:tsp_c_fund",
+      "evidence": {
+        "confidence": null,
+        "evidence_id": "evidence:sha256:b8c5556d231560a51411228695edc23c7922364facb75560b86a9b2acd0b5e7c",
+        "excerpt": "TSP Fund (Net) 1.54% 5.08% 5.40% 3.73%",
+        "fact_ref": "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+        "locator": {
+          "page": 0
+        },
+        "method": "table",
+        "schema_version": "evidence-object/v1",
+        "source_id": "e4d5bc93895cbf3b640d1382cd93eca2ed66265649c2319b1015509b9e4b4037"
+      },
+      "frequency": "M",
+      "ontology_key": "perf.period_return",
+      "period_end": "2025-06-30",
+      "provenance": {
+        "document": {
+          "locator": {
+            "page": 0
+          },
+          "source_id": "e4d5bc93895cbf3b640d1382cd93eca2ed66265649c2319b1015509b9e4b4037"
+        },
+        "mirror": {
+          "blob_path": "source/frtib-ipr-2025-06.pdf",
+          "mirror_root": ".",
+          "page_anchor": "#page=1"
+        }
+      },
+      "return_basis": "net",
+      "schema_version": "tracked-variable/v1",
+      "status": "asserted",
+      "text_basis": "native",
+      "unit": "ratio_per_period",
+      "value": 0.0508,
+      "value_text": "5.08%",
+      "variable_id": "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725"
+    }
+  ],
+  "producer": "stranske/Inv-Man-Intake",
+  "schema_version": "fact-set/v1"
+}

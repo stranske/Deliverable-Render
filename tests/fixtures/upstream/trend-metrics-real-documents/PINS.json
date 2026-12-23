@@ -1,0 +1,36 @@
+{
+  "inv-man-intake-real-documents-returns": {
+    "command": [
+      "python",
+      "-m",
+      "inv_man_intake.cli.ingest",
+      "tests/fixtures/real_documents/frtib_c_fund/bundle.json",
+      "--out",
+      "{output}"
+    ],
+    "commit": "ec9b4399149f994c24f34e41b12689ba3e53bbf0",
+    "extras": [
+      "extraction-doc-lineage"
+    ],
+    "file": "returns-facts.json",
+    "output": "{output}/facts.json",
+    "repo": "stranske/Inv-Man-Intake",
+    "sha256": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+  },
+  "trend-metrics-real-documents": {
+    "command": [
+      "python",
+      "-m",
+      "trend_analysis.io.fact_set_metrics",
+      "{input:returns-facts.json}",
+      "--out",
+      "{output}"
+    ],
+    "commit": "1c4f3848259ed1b5a93afb7610a16e3f6242c5fb",
+    "extras": [],
+    "file": "metrics-facts.json",
+    "output": "{output}/facts.json",
+    "repo": "stranske/Trend_Model_Project",
+    "sha256": "38a5460efb7346d5aa0a97450810d44faf02a16b3d420767cb0562ed95173a49"
+  }
+}

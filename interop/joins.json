@@ -11,6 +11,12 @@
       "stage": "real_documents",
       "upstream": "stranske/Manager-Mosaic",
       "test": "tests/store/test_join_real_documents.py::test_real_document_store_links_each_memo_at_its_fee_page"
+    },
+    {
+      "id": "M1R",
+      "stage": "real_documents",
+      "upstream": "stranske/Trend_Model_Project",
+      "test": "tests/store/test_join_trend_metrics_real_documents.py::test_real_document_metrics_link_every_return_page"
     }
   ]
 }

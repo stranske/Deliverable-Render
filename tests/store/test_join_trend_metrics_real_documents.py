@@ -1,0 +1,191 @@
+"""Join test: render Trend_Model_Project's metrics of Inv-Man-Intake's real FRTIB returns.
+
+The committed folder holds two upstream outputs, pinned in its ``PINS.json``:
+Inv-Man-Intake reads the C Fund monthly return from twelve public FRTIB Investment
+Program Reviews, and Trend_Model_Project computes annual return, annual volatility and
+maximum drawdown from those twelve facts. No PDFs are needed: links are built from the
+returns file's mirror paths under a fixed document root.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+from deliverable_render.html import RenderSpec, render_html
+from deliverable_render.store.metric_facts import adapt_metric_facts
+
+UPSTREAM_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "upstream"
+FIXTURE_DIR = UPSTREAM_DIR / "trend-metrics-real-documents"
+RETURNS_PATH = FIXTURE_DIR / "returns-facts.json"
+METRICS_PATH = FIXTURE_DIR / "metrics-facts.json"
+PINS_PATH = FIXTURE_DIR / "PINS.json"
+JOINS_PATH = Path(__file__).resolve().parents[2] / "interop" / "joins.json"
+DOCUMENT_ROOT = Path("/frtib")
+
+EXPECTED_TEXTS = [
+    "Annual return: 31.03% (12 monthly returns)",
+    "Annual volatility: 13.41% (12 monthly returns)",
+    "Maximum drawdown: 5.70% (12 monthly returns)",
+]
+APRIL_LINK_SUFFIX = "/source/frtib-ipr-2026-04.pdf#page=6"
+
+
+class _RecordRowLinks(HTMLParser):
+    """Collect rendered record-row cells and hrefs grouped by record ID."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links_by_record: dict[str, list[str]] = {}
+        self.row_cells: list[list[str]] = []
+        self._in_record_row = False
+        self._in_row_header = False
+        self._cell_parts: list[str] | None = None
+        self._current_record_id: str | None = None
+        self._header_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "tr" and attr_map.get("class") == "record-row":
+            self._in_record_row = True
+            self._current_record_id = None
+            self.row_cells.append([])
+            return
+        if not self._in_record_row:
+            return
+        if tag == "th" and attr_map.get("scope") == "row":
+            self._in_row_header = True
+            self._header_parts = []
+        elif tag == "td":
+            self._cell_parts = []
+        elif tag == "a" and self._current_record_id is not None:
+            href = attr_map.get("href")
+            if href is not None:
+                self.links_by_record[self._current_record_id].append(href)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_row_header:
+            self._header_parts.append(data)
+        if self._cell_parts is not None:
+            self._cell_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "th" and self._in_row_header:
+            record_id = "".join(self._header_parts).strip()
+            self._current_record_id = record_id
+            self.links_by_record.setdefault(record_id, [])
+            self._in_row_header = False
+        elif tag == "td" and self._cell_parts is not None:
+            self.row_cells[-1].append("".join(self._cell_parts).strip())
+            self._cell_parts = None
+        elif tag == "tr" and self._in_record_row:
+            self._in_record_row = False
+            self._current_record_id = None
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load(path: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
+
+
+def test_real_document_metrics_link_every_return_page() -> None:
+    store = adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
+
+    assert len(store.records) == 3
+    assert all(record.entity_ref == "fund:tsp_c_fund" for record in store.records)
+    assert all(record.section == "Return statistics" for record in store.records)
+    assert all(record.period == "2025-05-31 to 2026-04-30" for record in store.records)
+    assert [record.text for record in store.records] == EXPECTED_TEXTS
+
+    html = render_html(
+        store,
+        RenderSpec(
+            title="Return statistics",
+            document_url_template="file://{path}#page={page}",
+        ),
+    )
+    for text in EXPECTED_TEXTS:
+        assert text in html
+
+    parser = _RecordRowLinks()
+    parser.feed(html)
+    assert set(parser.links_by_record) == {record.record_id for record in store.records}
+    assert len(parser.row_cells) == len(store.records)
+    for cells in parser.row_cells:
+        assert cells[:2] == ["fund:tsp_c_fund", "2025-05-31 to 2026-04-30"]
+
+    expected_other_months = {
+        f"frtib-ipr-{month}.pdf"
+        for month in [
+            "2025-05",
+            "2025-06",
+            "2025-07",
+            "2025-08",
+            "2025-09",
+            "2025-10",
+            "2025-11",
+            "2025-12",
+            "2026-01",
+            "2026-02",
+            "2026-03",
+        ]
+    }
+    for record in store.records:
+        hrefs = parser.links_by_record[record.record_id]
+        assert len(hrefs) == 12
+        april = [href for href in hrefs if href.endswith(APRIL_LINK_SUFFIX)]
+        assert len(april) == 1
+        others = [href for href in hrefs if not href.endswith(APRIL_LINK_SUFFIX)]
+        assert len(others) == 11
+        other_files: set[str] = set()
+        for href in others:
+            assert "/source/frtib-ipr-" in href
+            assert href.endswith(".pdf#page=1")
+            other_files.add(href.rsplit("/", 1)[1].removesuffix("#page=1"))
+        assert other_files == expected_other_months
+
+
+def test_committed_upstream_files_match_pins() -> None:
+    pins = _load(PINS_PATH)
+    assert set(pins) == {"inv-man-intake-real-documents-returns", "trend-metrics-real-documents"}
+
+    returns_pin = pins["inv-man-intake-real-documents-returns"]
+    metrics_pin = pins["trend-metrics-real-documents"]
+    assert returns_pin["repo"] == "stranske/Inv-Man-Intake"
+    assert returns_pin["commit"] == "ec9b4399149f994c24f34e41b12689ba3e53bbf0"
+    assert metrics_pin["repo"] == "stranske/Trend_Model_Project"
+    for pin in (returns_pin, metrics_pin):
+        assert len(pin["commit"]) == 40
+        assert pin["command"]
+
+    returns_sha = _sha256(RETURNS_PATH)
+    assert returns_sha == returns_pin["sha256"]
+    assert returns_sha == "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+    assert _sha256(METRICS_PATH) == metrics_pin["sha256"]
+
+    metric_facts = _load(METRICS_PATH)["facts"]
+    assert len(metric_facts) == 3
+    for fact in metric_facts:
+        assert fact["document_id"] == f"document:{returns_sha}"
+
+
+def test_joins_file_declares_m1r() -> None:
+    joins = _load(JOINS_PATH)["joins"]
+    assert [join["id"] for join in joins] == ["J3", "J3R", "M1R"]
+    m1r = joins[2]
+    assert m1r == {
+        "id": "M1R",
+        "stage": "real_documents",
+        "upstream": "stranske/Trend_Model_Project",
+        "test": (
+            "tests/store/test_join_trend_metrics_real_documents.py::"
+            "test_real_document_metrics_link_every_return_page"
+        ),
+    }
