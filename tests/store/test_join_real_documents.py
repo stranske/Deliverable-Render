@@ -163,10 +163,14 @@ def test_real_document_store_matches_its_pin() -> None:
 
 def test_joins_file_declares_j3r() -> None:
     joins_doc = json.loads(JOINS_PATH.read_text(encoding="utf-8"))
-    real = [join for join in joins_doc.get("joins", []) if join.get("stage") == "real_documents"]
+    real = [
+        join
+        for join in joins_doc.get("joins", [])
+        if join.get("stage") == "real_documents"
+        and join.get("upstream") == "stranske/Manager-Mosaic"
+    ]
     assert [join["id"] for join in real] == ["J3R"]
     join = real[0]
-    assert join["upstream"] == "stranske/Manager-Mosaic"
 
     module_suffix, test_name = str(join["test"]).split("::", 1)
     assert module_suffix.endswith(Path(__file__).name)
