@@ -175,6 +175,11 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
             "metrics.facts[0].unit",
         ),
         (
+            0,
+            lambda fact: fact.update({"unit": ""}),
+            "metrics.facts[0].unit must be a nonempty string",
+        ),
+        (
             1,
             lambda fact: fact.update({"value": -0.13414272927811563}),
             "metrics.facts[1].value",
