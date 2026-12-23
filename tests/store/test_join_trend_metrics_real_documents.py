@@ -11,10 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+from collections.abc import Callable
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from deliverable_render.cli.render_metrics import main as render_metrics_main
 from deliverable_render.html import RenderSpec, render_html
 from deliverable_render.store.metric_facts import adapt_metric_facts
 
@@ -152,6 +157,77 @@ def test_real_document_metrics_link_every_return_page() -> None:
         assert other_files == expected_other_months
 
 
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("fact_index", "mutate", "err_substring"),
+    [
+        (
+            0,
+            lambda fact: fact.update({"unit": "percent_per_year", "value": 31.025}),
+            "metrics.facts[0].unit",
+        ),
+        (
+            0,
+            lambda fact: fact.pop("unit"),
+            "metrics.facts[0].unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"value": -0.13414272927811563}),
+            "metrics.facts[1].value",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"value": -0.05702152000000005}),
+            "metrics.facts[2].value",
+        ),
+    ],
+)
+def test_real_document_metrics_cli_refuses_invalid_unit_or_sign(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    fact_index: int,
+    mutate: Callable[[dict[str, Any]], None],
+    err_substring: str,
+) -> None:
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE_DIR, work)
+    metrics_path = work / "metrics-facts.json"
+    returns_path = work / "returns-facts.json"
+    output_path = tmp_path / "return-statistics.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(DOCUMENT_ROOT),
+        "--out",
+        str(output_path),
+        "--title",
+        "Return statistics",
+    ]
+
+    assert render_metrics_main(argv) == 0
+    golden_html = output_path.read_bytes()
+
+    metrics_payload = _load(metrics_path)
+    mutate(metrics_payload["facts"][fact_index])
+    _write_json(metrics_path, metrics_payload)
+
+    assert render_metrics_main(argv) == 2
+    err = capsys.readouterr().err
+    assert "render-metrics:" in err
+    assert err_substring in err
+    assert output_path.read_bytes() == golden_html
+
+    assert render_metrics_main([*argv, "--force"]) == 2
+    assert output_path.read_bytes() == golden_html
+
+
 def test_committed_upstream_files_match_pins() -> None:
     pins = _load(PINS_PATH)
     assert set(pins) == {"inv-man-intake-real-documents-returns", "trend-metrics-real-documents"}
@@ -174,6 +250,11 @@ def test_committed_upstream_files_match_pins() -> None:
     assert len(metric_facts) == 3
     for fact in metric_facts:
         assert fact["document_id"] == f"document:{returns_sha}"
+
+    assert metric_facts[0]["unit"] == "ratio_per_year"
+    assert metric_facts[1]["unit"] == "ratio_per_year"
+    assert metric_facts[2]["unit"] == "ratio"
+    adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
 
 def test_joins_file_declares_m1r() -> None:
