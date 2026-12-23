@@ -343,6 +343,52 @@ def test_singular_binding_checks_run_before_plural_fact_refs(tmp_path: Path) -> 
     assert "evidence.source_id" in message
     assert "unknown variable_id" not in message
 
+    # Zeroed provenance.document.source_id also fails before plural locator.fact_refs resolution.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path / "prov-source-id-first",
+        fact_refs_override=["var:ret-2024-01", "var:ret-missing"],
+    )
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["provenance"]["document"]["source_id"] = "0" * 64
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "provenance.document.source_id" in message
+    assert "unknown variable_id" not in message
+
+
+def test_optional_provenance_subfields_may_be_omitted_and_invalid_types_are_refused(
+    tmp_path: Path,
+) -> None:
+    # Metric fact without provenance and return facts without optional provenance subfields succeed.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "optional-omitted")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["provenance"]["document"].pop("source_id")
+    returns_payload["facts"][0]["provenance"]["document"].pop("locator")
+    returns_payload["facts"][1]["provenance"]["document"]["locator"].pop("page")
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0].pop("provenance")
+    metrics_payload["facts"][1]["provenance"].pop("document")
+    metrics_payload["facts"][2]["provenance"]["document"].pop("source_id")
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert len(store.records) == 3
+
+    # Boolean provenance.document.locator.page is rejected as non-integer.
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "bool-prov-page")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["provenance"]["document"]["locator"]["page"] = False
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match=r"provenance\.document\.locator\.page"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
 
 def test_zeroed_metric_source_digest_is_refused(tmp_path: Path) -> None:
     # Zeroed evidence.source_id with a valid outer document_id digest.

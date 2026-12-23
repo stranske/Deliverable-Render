@@ -185,12 +185,14 @@ def _write_resigned_copies(
     "case",
     [
         "metric_wrong_fact_ref",
+        "metric_unknown_plural_fact_ref",
         "metric_zero_source_id",
         "metric_zero_provenance_source_id",
         "returns_september_page_conflict",
         "returns_september_page_anchor_conflict",
         "returns_september_wrong_fact_ref",
         "returns_september_zero_source_id",
+        "returns_september_zero_provenance_source_id",
     ],
 )
 def test_altered_real_document_inputs_exit_2_before_publication(
@@ -206,10 +208,12 @@ def test_altered_real_document_inputs_exit_2_before_publication(
     april_fact = next(
         fact for fact in returns_payload["facts"] if fact["period_end"] == "2026-04-30"
     )
+    forbidden_substrings: tuple[str, ...] = ()
 
     if case == "metric_wrong_fact_ref":
         expected_fact = metrics_payload["facts"][0]["variable_id"]
         expected_fields = ("evidence.fact_ref", "variable_id")
+        forbidden_substrings = ("locator.fact_refs", "unknown variable_id")
         metrics_copy, returns_copy = _write_resigned_copies(
             tmp_path, returns_payload, metrics_payload
         )
@@ -217,6 +221,16 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         mutated_metrics["facts"][0]["evidence"]["fact_ref"] = mutated_metrics["facts"][1][
             "variable_id"
         ]
+        _write_json(metrics_copy, mutated_metrics)
+    elif case == "metric_unknown_plural_fact_ref":
+        expected_fact = "var:missing-return"
+        expected_fields = ("evidence.locator.fact_refs[0]", "unknown variable_id")
+        forbidden_substrings = ("evidence.fact_ref",)
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+        mutated_metrics = _load(metrics_copy)
+        mutated_metrics["facts"][0]["evidence"]["locator"]["fact_refs"][0] = expected_fact
         _write_json(metrics_copy, mutated_metrics)
     elif case == "metric_zero_source_id":
         expected_fact = metrics_payload["facts"][0]["variable_id"]
@@ -258,11 +272,18 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         metrics_copy, returns_copy = _write_resigned_copies(
             tmp_path, returns_payload, metrics_payload
         )
-    else:
-        assert case == "returns_september_zero_source_id"
+    elif case == "returns_september_zero_source_id":
         expected_fact = september_fact["variable_id"]
         expected_fields = ("evidence.source_id", "document_id")
         september_fact["evidence"]["source_id"] = "0" * 64
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+    else:
+        assert case == "returns_september_zero_provenance_source_id"
+        expected_fact = september_fact["variable_id"]
+        expected_fields = ("provenance.document.source_id", "evidence.source_id")
+        september_fact["provenance"]["document"]["source_id"] = "0" * 64
         metrics_copy, returns_copy = _write_resigned_copies(
             tmp_path, returns_payload, metrics_payload
         )
@@ -288,6 +309,8 @@ def test_altered_real_document_inputs_exit_2_before_publication(
     assert expected_fact in stderr
     for field in expected_fields:
         assert field in stderr
+    for forbidden in forbidden_substrings:
+        assert forbidden not in stderr
 
 
 def test_committed_upstream_files_match_pins() -> None:
