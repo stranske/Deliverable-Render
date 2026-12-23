@@ -185,10 +185,12 @@ def _write_resigned_copies(
     "case",
     [
         "metric_wrong_fact_ref",
+        "metric_wrong_fact_ref_before_unknown_plural_fact_ref",
         "metric_unknown_plural_fact_ref",
         "metric_zero_source_id",
         "metric_zero_provenance_source_id",
         "returns_september_page_conflict",
+        "returns_september_provenance_page_conflict",
         "returns_september_page_anchor_conflict",
         "returns_september_wrong_fact_ref",
         "returns_september_zero_source_id",
@@ -222,6 +224,19 @@ def test_altered_real_document_inputs_exit_2_before_publication(
             "variable_id"
         ]
         _write_json(metrics_copy, mutated_metrics)
+    elif case == "metric_wrong_fact_ref_before_unknown_plural_fact_ref":
+        expected_fact = metrics_payload["facts"][0]["variable_id"]
+        expected_fields = ("evidence.fact_ref", "variable_id")
+        forbidden_substrings = ("locator.fact_refs", "unknown variable_id", "var:missing-return")
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+        mutated_metrics = _load(metrics_copy)
+        mutated_metrics["facts"][0]["evidence"]["fact_ref"] = mutated_metrics["facts"][1][
+            "variable_id"
+        ]
+        mutated_metrics["facts"][0]["evidence"]["locator"]["fact_refs"][0] = "var:missing-return"
+        _write_json(metrics_copy, mutated_metrics)
     elif case == "metric_unknown_plural_fact_ref":
         expected_fact = "var:missing-return"
         expected_fields = ("evidence.locator.fact_refs[0]", "unknown variable_id")
@@ -254,6 +269,13 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         expected_fact = september_fact["variable_id"]
         expected_fields = ("evidence.locator.page", "provenance.document.locator.page")
         september_fact["evidence"]["locator"]["page"] = 8
+        metrics_copy, returns_copy = _write_resigned_copies(
+            tmp_path, returns_payload, metrics_payload
+        )
+    elif case == "returns_september_provenance_page_conflict":
+        expected_fact = september_fact["variable_id"]
+        expected_fields = ("evidence.locator.page=0", "provenance.document.locator.page=8")
+        september_fact["provenance"]["document"]["locator"]["page"] = 8
         metrics_copy, returns_copy = _write_resigned_copies(
             tmp_path, returns_payload, metrics_payload
         )
