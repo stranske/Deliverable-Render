@@ -100,6 +100,35 @@ def _load(path: Path) -> dict[str, Any]:
     return data
 
 
+def test_real_document_metrics_cli_accepts_negative_annual_return(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE_DIR, work)
+    metrics_path = work / "metrics-facts.json"
+    returns_path = work / "returns-facts.json"
+    output_path = tmp_path / "return-statistics.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(DOCUMENT_ROOT),
+        "--out",
+        str(output_path),
+        "--title",
+        "Return statistics",
+    ]
+
+    metrics_payload = _load(metrics_path)
+    metrics_payload["facts"][0]["value"] = -0.05
+    _write_json(metrics_path, metrics_payload)
+
+    assert render_metrics_main(argv) == 0
+    html = output_path.read_text(encoding="utf-8")
+    assert "Annual return: -5.00% (12 monthly returns)" in html
+    assert "Annual volatility: 13.41% (12 monthly returns)" in html
+
+
 def test_real_document_metrics_link_every_return_page() -> None:
     store = adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
