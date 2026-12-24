@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import tempfile
 from pathlib import Path
@@ -24,6 +25,15 @@ def publish(output: Path, content: bytes, inputs: tuple[Path, ...], *, force: bo
             except FileExistsError as exc:
                 raise ValueError(
                     f"output already exists: {output} (pass --force to replace)"
+                ) from exc
+            except OSError as exc:
+                if exc.errno not in {errno.ENOTSUP, errno.EOPNOTSUPP}:
+                    raise
+                raise OSError(
+                    exc.errno,
+                    "destination does not support hard links; choose a compatible local folder. "
+                    f"Original error: {exc.strerror}",
+                    output,
                 ) from exc
     finally:
         Path(name).unlink(missing_ok=True)
