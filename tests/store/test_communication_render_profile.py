@@ -1416,6 +1416,14 @@ def test_docx_memo_detects_stale_or_unpinned_overlay(
     assert capsys.readouterr().err == ""
     assert "Assets of $36B" in " ".join(p.text for p in Document(sha_ok).paragraphs)
 
+    sha_prefix_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    sha_prefix_overlay_data["store_sha256"] = f"sha256:{original_sha256}"
+    sha_prefix_overlay = tmp_path / "overlay_sha_prefix_pinned.json"
+    sha_prefix_overlay.write_text(json.dumps(sha_prefix_overlay_data), encoding="utf-8")
+    sha_prefix_ok = tmp_path / "sha_prefix_ok.docx"
+    assert docx_main(_docx_comm_args(STORE, sha_prefix_overlay, sha_prefix_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+
     for existing_output in (False, True):
         for force in (False, True):
             out = tmp_path / f"sha_stale_{existing_output}_{force}.docx"
