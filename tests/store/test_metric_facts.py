@@ -220,6 +220,8 @@ def _build_fixture(
         }
         if metrics_frequency is not None:
             payload["frequency"] = metrics_frequency
+        payload["return_basis"] = "net"
+        payload["currency"] = "USD"
         return payload
 
     metrics_payload: dict[str, Any] = {
@@ -253,9 +255,9 @@ def test_each_metric_links_to_every_input_page(tmp_path: Path) -> None:
     assert all(record.section == "Return statistics" for record in store.records)
     assert all(record.period == "2024-01-31 to 2024-02-29" for record in store.records)
     assert [record.text for record in store.records] == [
-        "Annual return: 6.03% (2 monthly returns)",
-        "Annual volatility: 7.35% (2 monthly returns)",
-        "Maximum drawdown: 1.00% (2 monthly returns)",
+        "Annual return, 2024-01-31 to 2024-02-29, net of fees, USD: 6.03% (2 monthly returns)",
+        "Annual volatility, 2024-01-31 to 2024-02-29, net of fees, USD: 7.35% (2 monthly returns)",
+        "Maximum drawdown, 2024-01-31 to 2024-02-29, net of fees, USD: 1.00% (2 monthly returns)",
     ]
 
     html = render_html(
@@ -547,9 +549,9 @@ def test_non_monthly_returns_use_frequency_neutral_label(tmp_path: Path) -> None
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     assert [record.text for record in store.records] == [
-        "Annual return: 6.03% (2 returns)",
-        "Annual volatility: 7.35% (2 returns)",
-        "Maximum drawdown: 1.00% (2 returns)",
+        "Annual return, 2024-01-31 to 2024-02-29, net of fees, USD: 6.03% (2 returns)",
+        "Annual volatility, 2024-01-31 to 2024-02-29, net of fees, USD: 7.35% (2 returns)",
+        "Maximum drawdown, 2024-01-31 to 2024-02-29, net of fees, USD: 1.00% (2 returns)",
     ]
 
 
@@ -696,11 +698,28 @@ def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path)
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     assert [record.text for record in store.records] == [
-        "Annual return: -5.00% (2 monthly returns)",
-        "Annual volatility: 0.00% (2 monthly returns)",
-        "Maximum drawdown: 0.00% (2 monthly returns)",
+        "Annual return, 2024-01-31 to 2024-02-29, net of fees, USD: -5.00% (2 monthly returns)",
+        "Annual volatility, 2024-01-31 to 2024-02-29, net of fees, USD: 0.00% (2 monthly returns)",
+        "Maximum drawdown, 2024-01-31 to 2024-02-29, net of fees, USD: 0.00% (2 monthly returns)",
     ]
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_names_basis_currency_and_window(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert store.records[0].text == (
+        "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)"
+    )
+
+
+def test_metric_fact_without_return_basis_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0].pop("return_basis", None)
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.return_basis"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
 def test_issue_233_percent_per_year_probe_fixture_is_refused() -> None:
@@ -719,9 +738,9 @@ def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: 
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     texts = [record.text for record in store.records]
-    assert texts[0] == "Annual return: -5.00% (12 monthly returns)"
-    assert texts[1] == "Annual volatility: 13.41% (12 monthly returns)"
-    assert texts[2] == "Maximum drawdown: 5.70% (12 monthly returns)"
+    assert texts[0] == "Annual return, 1 year, net of fees, USD: -5.00% (12 monthly returns)"
+    assert texts[1] == "Annual volatility, 1 year, net of fees, USD: 13.41% (12 monthly returns)"
+    assert texts[2] == "Maximum drawdown, 1 year, net of fees, USD: 5.70% (12 monthly returns)"
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
 
@@ -737,9 +756,9 @@ def test_zero_volatility_and_drawdown_on_pinned_trend_metrics_remain_valid(
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     texts = [record.text for record in store.records]
     assert texts == [
-        "Annual return: 31.03% (12 monthly returns)",
-        "Annual volatility: 0.00% (12 monthly returns)",
-        "Maximum drawdown: 0.00% (12 monthly returns)",
+        "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)",
+        "Annual volatility, 1 year, net of fees, USD: 0.00% (12 monthly returns)",
+        "Maximum drawdown, 1 year, net of fees, USD: 0.00% (12 monthly returns)",
     ]
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 

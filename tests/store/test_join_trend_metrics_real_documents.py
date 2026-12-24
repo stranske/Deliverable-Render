@@ -33,9 +33,9 @@ JOINS_PATH = Path(__file__).resolve().parents[2] / "interop" / "joins.json"
 DOCUMENT_ROOT = Path("/frtib")
 
 EXPECTED_TEXTS = [
-    "Annual return: 31.03% (12 monthly returns)",
-    "Annual volatility: 13.41% (12 monthly returns)",
-    "Maximum drawdown: 5.70% (12 monthly returns)",
+    "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)",
+    "Annual volatility, 1 year, net of fees, USD: 13.41% (12 monthly returns)",
+    "Maximum drawdown, 1 year, net of fees, USD: 5.70% (12 monthly returns)",
 ]
 APRIL_LINK_SUFFIX = "/source/frtib-ipr-2026-04.pdf#page=6"
 SEPTEMBER_LINK_SUFFIX = "/source/frtib-ipr-2025-09.pdf#page=1"
@@ -134,7 +134,7 @@ def _assert_m1r_golden_metrics_and_twelve_links(html: str, record_ids: set[str])
     assert set(parser.links_by_record) == record_ids
     assert len(parser.row_cells) == len(record_ids)
     for cells in parser.row_cells:
-        assert cells[:2] == ["fund:tsp_c_fund", "2025-05-31 to 2026-04-30"]
+        assert cells[:2] == ["fund:tsp_c_fund", "2025-05-01 to 2026-04-30"]
 
     expected_other_months = {
         f"frtib-ipr-{month}.pdf"
@@ -221,8 +221,8 @@ def test_real_document_metrics_cli_accepts_negative_annual_return(tmp_path: Path
 
     assert render_metrics_main(argv) == 0
     html = output_path.read_text(encoding="utf-8")
-    assert "Annual return: -5.00% (12 monthly returns)" in html
-    assert "Annual volatility: 13.41% (12 monthly returns)" in html
+    assert "Annual return, 1 year, net of fees, USD: -5.00% (12 monthly returns)" in html
+    assert "Annual volatility, 1 year, net of fees, USD: 13.41% (12 monthly returns)" in html
     _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
@@ -243,9 +243,9 @@ def test_real_document_metrics_cli_accepts_zero_volatility_and_drawdown(
 
     assert render_metrics_main(argv) == 0
     html = output_path.read_text(encoding="utf-8")
-    assert "Annual return: 31.03% (12 monthly returns)" in html
-    assert "Annual volatility: 0.00% (12 monthly returns)" in html
-    assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
+    assert "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)" in html
+    assert "Annual volatility, 1 year, net of fees, USD: 0.00% (12 monthly returns)" in html
+    assert "Maximum drawdown, 1 year, net of fees, USD: 0.00% (12 monthly returns)" in html
     _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
@@ -268,9 +268,9 @@ def test_real_document_metrics_cli_accepts_negative_return_with_zero_dispersion(
 
     assert render_metrics_main(argv) == 0
     html = output_path.read_text(encoding="utf-8")
-    assert "Annual return: -5.00% (12 monthly returns)" in html
-    assert "Annual volatility: 0.00% (12 monthly returns)" in html
-    assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
+    assert "Annual return, 1 year, net of fees, USD: -5.00% (12 monthly returns)" in html
+    assert "Annual volatility, 1 year, net of fees, USD: 0.00% (12 monthly returns)" in html
+    assert "Maximum drawdown, 1 year, net of fees, USD: 0.00% (12 monthly returns)" in html
     _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
@@ -280,7 +280,7 @@ def test_real_document_metrics_link_every_return_page(tmp_path: Path) -> None:
     assert len(store.records) == 3
     assert all(record.entity_ref == "fund:tsp_c_fund" for record in store.records)
     assert all(record.section == "Return statistics" for record in store.records)
-    assert all(record.period == "2025-05-31 to 2026-04-30" for record in store.records)
+    assert all(record.period == "2025-05-01 to 2026-04-30" for record in store.records)
     assert [record.text for record in store.records] == EXPECTED_TEXTS
 
     html = render_html(
