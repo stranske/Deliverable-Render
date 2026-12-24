@@ -223,6 +223,30 @@ def test_real_document_metrics_cli_accepts_zero_volatility_and_drawdown(
     assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
 
 
+def test_real_document_metrics_cli_accepts_negative_return_with_zero_dispersion(
+    tmp_path: Path,
+) -> None:
+    """CLI must accept negative annual return together with zero vol and drawdown."""
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE_DIR, work)
+    metrics_path = work / "metrics-facts.json"
+    returns_path = work / "returns-facts.json"
+    output_path = tmp_path / "return-statistics.html"
+    argv = _render_metrics_argv(metrics_path, returns_path, output_path)
+
+    metrics_payload = _load(metrics_path)
+    metrics_payload["facts"][0]["value"] = -0.05
+    metrics_payload["facts"][1]["value"] = 0.0
+    metrics_payload["facts"][2]["value"] = 0.0
+    _write_json(metrics_path, metrics_payload)
+
+    assert render_metrics_main(argv) == 0
+    html = output_path.read_text(encoding="utf-8")
+    assert "Annual return: -5.00% (12 monthly returns)" in html
+    assert "Annual volatility: 0.00% (12 monthly returns)" in html
+    assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
+
+
 def test_real_document_metrics_link_every_return_page() -> None:
     store = adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
