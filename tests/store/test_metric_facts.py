@@ -436,6 +436,16 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
         ),
         (
             1,
+            lambda fact: fact.pop("unit"),
+            r"metrics\.facts\[1\]\.unit.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": ""}),
+            r"metrics\.facts\[1\]\.unit must be a nonempty string",
+        ),
+        (
+            1,
             lambda fact: fact.update({"unit": "ratio"}),
             r"metrics\.facts\[1\]\.unit.*canonical_unit",
         ),

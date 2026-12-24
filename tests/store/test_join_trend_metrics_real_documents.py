@@ -191,47 +191,57 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("fact_index", "mutate", "err_substring"),
+    ("fact_index", "mutate", "err_substrings"),
     [
         (
             0,
             lambda fact: fact.update({"unit": "percent_per_year", "value": 31.025}),
-            "metrics.facts[0].unit",
+            ("metrics.facts[0].unit", "perf.annual_return", "canonical_unit"),
         ),
         (
             0,
             lambda fact: fact.pop("unit"),
-            "metrics.facts[0].unit",
+            ("metrics.facts[0].unit", "perf.annual_return", "canonical_unit"),
         ),
         (
             0,
             lambda fact: fact.update({"unit": ""}),
-            "metrics.facts[0].unit must be a nonempty string",
+            ("metrics.facts[0].unit must be a nonempty string",),
+        ),
+        (
+            1,
+            lambda fact: fact.pop("unit"),
+            ("metrics.facts[1].unit", "perf.annual_volatility", "canonical_unit"),
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": ""}),
+            ("metrics.facts[1].unit must be a nonempty string",),
         ),
         (
             1,
             lambda fact: fact.update({"unit": "ratio"}),
-            "metrics.facts[1].unit",
+            ("metrics.facts[1].unit", "perf.annual_volatility", "canonical_unit"),
         ),
         (
             1,
             lambda fact: fact.update({"value": -0.13414272927811563}),
-            "metrics.facts[1].value",
+            ("metrics.facts[1].value", "perf.annual_volatility", "non_negative"),
         ),
         (
             2,
             lambda fact: fact.update({"value": -0.05702152000000005}),
-            "metrics.facts[2].value",
+            ("metrics.facts[2].value", "perf.max_drawdown", "non_negative"),
         ),
         (
             2,
             lambda fact: fact.update({"unit": "percent"}),
-            "metrics.facts[2].unit",
+            ("metrics.facts[2].unit", "perf.max_drawdown", "canonical_unit"),
         ),
         (
             2,
             lambda fact: fact.update({"unit": "ratio_per_year"}),
-            "metrics.facts[2].unit",
+            ("metrics.facts[2].unit", "perf.max_drawdown", "canonical_unit"),
         ),
     ],
 )
@@ -240,7 +250,7 @@ def test_real_document_metrics_cli_refuses_invalid_unit_or_sign(
     capsys: pytest.CaptureFixture[str],
     fact_index: int,
     mutate: Callable[[dict[str, Any]], None],
-    err_substring: str,
+    err_substrings: tuple[str, ...],
 ) -> None:
     work = tmp_path / "work"
     shutil.copytree(FIXTURE_DIR, work)
@@ -270,7 +280,8 @@ def test_real_document_metrics_cli_refuses_invalid_unit_or_sign(
     assert render_metrics_main(argv) == 2
     err = capsys.readouterr().err
     assert "render-metrics:" in err
-    assert err_substring in err
+    for part in err_substrings:
+        assert part in err
     assert output_path.read_bytes() == golden_html
 
     assert render_metrics_main([*argv, "--force"]) == 2
