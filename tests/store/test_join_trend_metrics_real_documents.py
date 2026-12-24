@@ -551,12 +551,22 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         ),
         (
             1,
+            lambda fact: fact.update({"unit": "percent_per_year", "value": 13.4142}),
+            ("metrics.facts[1].unit", "perf.annual_volatility", "canonical_unit"),
+        ),
+        (
+            1,
             lambda fact: fact.update({"value": -0.13414272927811563}),
             ("metrics.facts[1].value", "perf.annual_volatility", "non_negative"),
         ),
         (
             2,
             lambda fact: fact.update({"value": -0.05702152000000005}),
+            ("metrics.facts[2].value", "perf.max_drawdown", "non_negative"),
+        ),
+        (
+            2,
+            lambda fact: fact.update({"value": -0.1}),
             ("metrics.facts[2].value", "perf.max_drawdown", "non_negative"),
         ),
         (

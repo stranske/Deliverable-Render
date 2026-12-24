@@ -635,12 +635,22 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
         ),
         (
             1,
+            lambda fact: fact.update({"unit": "percent_per_year", "value": 13.4142}),
+            r"metrics\.facts\[1\]\.unit.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
             lambda fact: fact.update({"value": -0.13414272927811563}),
             r"metrics\.facts\[1\]\.value.*perf\.annual_volatility.*non_negative",
         ),
         (
             2,
             lambda fact: fact.update({"value": -0.05702152000000005}),
+            r"metrics\.facts\[2\]\.value.*perf\.max_drawdown.*non_negative",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"value": -0.1}),
             r"metrics\.facts\[2\]\.value.*perf\.max_drawdown.*non_negative",
         ),
         (
