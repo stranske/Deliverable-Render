@@ -944,6 +944,48 @@ def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> N
     assert "provenance.document.locator.page=4" in message
 
 
+def test_source_file_with_other_bytes_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, first_pdf, second_pdf = _build_fixture(tmp_path)
+    first_pdf.write_bytes(second_pdf.read_bytes())
+    first_sha = hashlib.sha256(b"%PDF-1.4\n% synthetic january report\n").hexdigest()
+    second_sha = hashlib.sha256(second_pdf.read_bytes()).hexdigest()
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert "var:ret-2024-01" in message
+    assert str(first_pdf.resolve()) in message or "jan_2024_letter.pdf" in message
+    assert first_sha in message
+    assert second_sha in message
+
+
+def test_missing_source_file_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, first_pdf, _second_pdf = _build_fixture(tmp_path)
+    first_pdf.unlink()
+    output_path = tmp_path / "return-statistics.html"
+
+    exit_code = render_metrics_main(
+        [
+            "--metrics",
+            str(metrics_path),
+            "--returns",
+            str(returns_path),
+            "--document-root",
+            str(doc_root),
+            "--out",
+            str(output_path),
+        ]
+    )
+
+    assert exit_code == 0
+    assert output_path.is_file()
+    err = capsys.readouterr().err
+    assert "1 source document(s) checked" in err and "1 missing" in err
+
+
 def test_render_metrics_cli_validation_failure_publishes_no_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
