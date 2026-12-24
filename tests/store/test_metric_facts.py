@@ -724,6 +724,25 @@ def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: 
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
 
+def test_zero_volatility_and_drawdown_on_pinned_trend_metrics_remain_valid(
+    tmp_path: Path,
+) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][1]["value"] = 0.0
+    metrics_payload["facts"][2]["value"] = 0.0
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    texts = [record.text for record in store.records]
+    assert texts == [
+        "Annual return: 31.03% (12 monthly returns)",
+        "Annual volatility: 0.00% (12 monthly returns)",
+        "Maximum drawdown: 0.00% (12 monthly returns)",
+    ]
+    _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
+
+
 @pytest.mark.parametrize(
     "bad_blob_path",
     [
