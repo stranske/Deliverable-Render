@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -234,7 +235,215 @@ def adapt_profile(store_path: Path, paths_path: Path, document_root: Path | None
     return adapt_store(data, paths, document_root=document_root)
 
 
-def adapt_memo(data: dict[str, Any], overlay_path: Path) -> StructuredStore:
+_MONETARY_FIGURE = re.compile(
+    r"(?:[$€£¥]|(?:\b(?:USD|EUR|GBP|JPY)\s*))"
+    r"\d+(?:,\d{3})*(?:\.\d+)?"
+    r"(?:\s*(?:thousand|million|billion|trillion|bn|mn|mm|[KMBT]))?\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip()).casefold()
+
+
+def _extract_monetary_figures(text: str) -> set[str]:
+    figures: set[str] = set()
+    for match in _MONETARY_FIGURE.finditer(text):
+        normalized = re.sub(r"\s+", " ", match.group(0).strip()).upper()
+        normalized = re.sub(r"(\d)\s+([KMBT]|BN|MN|MM)$", r"\1\2", normalized)
+        figures.add(normalized)
+    return figures
+
+
+def _normalize_record_ref(value: Any, location: str) -> str:
+    raw = _text(value, location).strip()
+    if raw.startswith("record:"):
+        record_id = raw.removeprefix("record:")
+        if not record_id.strip():
+            raise CommunicationRenderError(f"{location} must name a record ID after 'record:'")
+        return record_id
+    return raw
+
+
+def _extract_row_record_ids(row: dict[str, Any], location: str) -> tuple[str, ...]:
+    cited: list[str] = []
+    if "source" in row:
+        cited.append(_normalize_record_ref(row["source"], f"{location}.source"))
+    if "record_ids" in row:
+        raw_ids = row["record_ids"]
+        if not isinstance(raw_ids, list):
+            raise CommunicationRenderError(f"{location}.record_ids must be an array")
+        for item_index, item in enumerate(raw_ids):
+            cited.append(_normalize_record_ref(item, f"{location}.record_ids[{item_index}]"))
+    return tuple(cited)
+
+
+def _verify_overlay_store_digest(overlay: dict[str, Any], store_sha256: str | None) -> bool:
+    if "store_sha256" not in overlay:
+        return False
+    raw_digest = _text(overlay["store_sha256"], "memo store_sha256").strip()
+    expected = raw_digest.removeprefix("sha256:").lower()
+    if not expected:
+        raise CommunicationRenderError("memo store_sha256 must be a nonempty string")
+    if store_sha256 is None:
+        raise CommunicationRenderError(
+            "memo overlay pins store_sha256, but no store digest was provided for verification"
+        )
+    actual = store_sha256.strip().removeprefix("sha256:").lower()
+    if expected != actual:
+        raise CommunicationRenderError(
+            f"memo overlay store_sha256 {raw_digest!r} does not match store digest {actual!r}"
+        )
+    return True
+
+
+def _matching_section_records(
+    render_store: Store, canonical_section: str, period_current: str
+) -> tuple[Record, ...]:
+    target = _normalize_text(canonical_section)
+    matched = tuple(
+        record
+        for record in render_store.records
+        if _normalize_text(record.entity_ref) == target or _normalize_text(record.section) == target
+    )
+    if not matched:
+        return ()
+    current_period_matches = tuple(record for record in matched if record.period == period_current)
+    return current_period_matches or matched
+
+
+def _row_divergence_warning(
+    location: str,
+    canonical_section: str,
+    current_text: str,
+    records: tuple[Record, ...],
+) -> str | None:
+    nonempty_records = tuple(record for record in records if record.text.strip())
+    if not nonempty_records:
+        return None
+    row_figures = _extract_monetary_figures(current_text)
+    store_figures: set[str] = set()
+    for record in nonempty_records:
+        store_figures.update(_extract_monetary_figures(record.text))
+    row_text = _normalize_text(current_text)
+
+    if row_figures:
+        if not row_figures.issubset(store_figures):
+            store_display = ", ".join(sorted(store_figures)) if store_figures else "none"
+            row_display = ", ".join(sorted(row_figures))
+            return (
+                f"{location} ({canonical_section!r}): current_text monetary figures "
+                f"[{row_display}] diverge from store records [{store_display}]"
+            )
+        return None
+
+    if store_figures:
+        nonmonetary_texts = [
+            _normalize_text(record.text)
+            for record in nonempty_records
+            if not _extract_monetary_figures(record.text)
+        ]
+        if row_text and any(
+            row_text == text or (len(row_text) >= 4 and (row_text in text or text in row_text))
+            for text in nonmonetary_texts
+        ):
+            return None
+        store_display = ", ".join(sorted(store_figures))
+        return (
+            f"{location} ({canonical_section!r}): current_text omits store monetary figures "
+            f"[{store_display}]"
+        )
+
+    record_texts = [_normalize_text(record.text) for record in nonempty_records]
+    if row_text and any(
+        row_text == text or (len(row_text) >= 4 and (row_text in text or text in row_text))
+        for text in record_texts
+    ):
+        return None
+    return (
+        f"{location} ({canonical_section!r}): current_text diverges from matching store record text"
+    )
+
+
+def _verify_and_diagnose_overlay_rows(
+    overlay: dict[str, Any],
+    *,
+    period_current: str,
+    store_pinned: bool,
+    render_store: Store | None,
+    warnings: list[str] | None,
+) -> None:
+    records_by_id = (
+        {record.record_id: record for record in render_store.records}
+        if render_store is not None
+        else {}
+    )
+    rows: list[tuple[str, dict[str, Any]]] = []
+    for index, raw in enumerate(overlay.get("changes", [])):
+        rows.append((f"changes[{index}]", raw))
+    for index, raw in enumerate(overlay.get("continuity", [])):
+        rows.append((f"continuity[{index}]", raw))
+
+    pinned_rows = 0
+    unpinned_locations: list[str] = []
+    divergence_warnings: list[str] = []
+
+    for location, row in rows:
+        cited_ids = _extract_row_record_ids(row, location)
+        if cited_ids:
+            if render_store is None:
+                raise CommunicationRenderError(
+                    f"{location}: memo overlay cites store records, "
+                    "but no adapted store was provided for verification"
+                )
+            for record_id in cited_ids:
+                if record_id not in records_by_id:
+                    raise CommunicationRenderError(
+                        f"{location}: cited record {record_id!r} is absent from render store"
+                    )
+            pinned_rows += 1
+        else:
+            unpinned_locations.append(location)
+
+        if warnings is not None and render_store is not None:
+            comparison_records = (
+                tuple(records_by_id[record_id] for record_id in cited_ids)
+                if cited_ids
+                else _matching_section_records(
+                    render_store, row["canonical_section"], period_current
+                )
+            )
+            if comparison_records:
+                divergence = _row_divergence_warning(
+                    location, row["canonical_section"], row["current_text"], comparison_records
+                )
+                if divergence is not None:
+                    divergence_warnings.append(divergence)
+
+    if warnings is not None:
+        if not store_pinned:
+            if not rows or pinned_rows == 0:
+                warnings.append(
+                    "memo overlay is unpinned: missing store_sha256 and row record_ids/source"
+                )
+            elif unpinned_locations:
+                missing = ", ".join(unpinned_locations)
+                warnings.append(
+                    "memo overlay is unpinned: missing store_sha256 and row "
+                    f"record_ids/source on {missing}"
+                )
+        warnings.extend(divergence_warnings)
+
+
+def adapt_memo(
+    data: dict[str, Any],
+    overlay_path: Path,
+    *,
+    store_sha256: str | None = None,
+    render_store: Store | None = None,
+    warnings: list[str] | None = None,
+) -> StructuredStore:
     """Use reviewed memo rows and period IDs; never infer change materiality."""
     try:
         overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
@@ -242,6 +451,7 @@ def adapt_memo(data: dict[str, Any], overlay_path: Path) -> StructuredStore:
         raise CommunicationRenderError(f"memo overlay: {exc}") from exc
     if not isinstance(overlay, dict):
         raise CommunicationRenderError("memo overlay must be a JSON object")
+    store_pinned = _verify_overlay_store_digest(overlay, store_sha256)
     period_ids = {period.get("id") for period in data["periods"]}
     current = _text(overlay.get("period_current"), "memo period_current")
     prior = _text(overlay.get("period_prior"), "memo period_prior")
@@ -262,4 +472,11 @@ def adapt_memo(data: dict[str, Any], overlay_path: Path) -> StructuredStore:
     for row in memo.changes:
         if row.tier not in {"T1", "T2", "T3"}:
             raise CommunicationRenderError(f"memo change tier {row.tier!r} is unsupported")
+    _verify_and_diagnose_overlay_rows(
+        overlay,
+        period_current=current,
+        store_pinned=store_pinned,
+        render_store=render_store,
+        warnings=warnings,
+    )
     return memo

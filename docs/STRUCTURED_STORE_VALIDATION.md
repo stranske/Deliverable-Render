@@ -91,3 +91,14 @@ DOCX change/continuity memo rows require a reviewed JSON overlay with
 `StructuredStore` fields. The adapter never infers a change tier, previous
 text, or continuity from mentions. A change memo with no T1/T2 rows fails
 without publishing a file. Existing legacy memo input remains supported.
+
+Optional overlay provenance pins the reviewed prose to a store snapshot:
+`store_sha256` (hex or `sha256:` prefix) must match the `--store` file digest,
+and per-row `source` / `record_ids` entries may cite adapted `record:<id>`
+values from the communication store. Mismatched digests or absent record IDs
+raise `CommunicationRenderError` before any `.docx` is written (including with
+`--force`). When an overlay is unpinned or a row's monetary figures diverge
+from matching store records, `render-docx-memo` prints a clear warning to
+`stderr` by default so paraphrased reviewed prose still renders; `--strict`
+rejects unpinned or divergent overlays with exit code `2` and leaves any
+existing `--out` file unchanged.

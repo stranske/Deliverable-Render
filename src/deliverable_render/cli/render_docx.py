@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 import tempfile
 from pathlib import Path
@@ -13,7 +14,12 @@ from deliverable_render.docx.memo import (
     render_change_memo,
     render_continuity_memo,
 )
-from deliverable_render.store.communication import adapt_memo, adapt_store, load_profile
+from deliverable_render.store.communication import (
+    CommunicationRenderError,
+    adapt_memo,
+    adapt_store,
+    load_profile,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -33,6 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--memo-overlay", type=Path, help="Reviewed memo rows and period IDs JSON")
     parser.add_argument("--force", action="store_true", help="Replace an existing output")
     parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Reject unpinned or stale memo overlays before publishing",
+    )
+    parser.add_argument(
         "--kind",
         choices=("change", "continuity"),
         default="change",
@@ -49,9 +60,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.document_paths is not None
                 or args.memo_overlay is not None
                 or args.document_root is not None
+                or args.strict
             ):
                 raise ValueError(
-                    "--document-paths, --document-root, and --memo-overlay require "
+                    "--document-paths, --document-root, --memo-overlay, and --strict require "
                     "--profile communication-synthesis; the legacy profile does not use "
                     "document-path mappings, document roots, or memo overlays"
                 )
@@ -69,9 +81,24 @@ def main(argv: list[str] | None = None) -> int:
         data, paths = load_profile(
             args.store, args.document_paths, document_root=args.document_root
         )
+        store_sha256 = hashlib.sha256(args.store.read_bytes()).hexdigest()
         # Require the same complete evidence mapping as the other outputs.
         render_store = adapt_store(data, paths, document_root=args.document_root)
-        store = adapt_memo(data, args.memo_overlay)
+        staleness_warnings: list[str] = []
+        store = adapt_memo(
+            data,
+            args.memo_overlay,
+            store_sha256=store_sha256,
+            render_store=render_store,
+            warnings=staleness_warnings,
+        )
+        if staleness_warnings:
+            for warning in staleness_warnings:
+                print(f"render-docx-memo: warning: {warning}", file=sys.stderr)
+            if args.strict:
+                raise CommunicationRenderError(
+                    "strict mode rejects unpinned or stale memo overlays"
+                )
         with tempfile.TemporaryDirectory(prefix="render-docx-") as folder:
             staged = Path(folder) / "memo.docx"
             if args.kind == "change":
@@ -89,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 force=args.force,
             )
+    except CommunicationRenderError as exc:
+        print(f"render-docx-memo: {exc}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError) as exc:
         print(f"render-docx-memo: {exc}", file=sys.stderr)
         return 2
