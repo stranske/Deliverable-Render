@@ -44,7 +44,10 @@ def _validate_metric_unit_and_sign(
             f"(canonical_unit rule: {expected_unit!r})"
         )
     if not isinstance(unit, str) or not unit.strip():
-        raise StoreValidationError(f"{unit_field} must be a nonempty string")
+        raise StoreValidationError(
+            f"{unit_field} must be a nonempty string for ontology_key {ontology_key!r} "
+            f"(canonical_unit rule: {expected_unit!r})"
+        )
     if unit != expected_unit:
         raise StoreValidationError(
             f"{unit_field} {unit!r} must be {expected_unit!r} for ontology_key "

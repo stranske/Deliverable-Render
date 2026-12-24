@@ -21,6 +21,7 @@ import pytest
 
 from deliverable_render.cli.render_metrics import main as render_metrics_main
 from deliverable_render.html import RenderSpec, render_html
+from deliverable_render.store import StoreValidationError
 from deliverable_render.store.metric_facts import adapt_metric_facts
 
 UPSTREAM_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "upstream"
@@ -38,6 +39,22 @@ EXPECTED_TEXTS = [
 ]
 APRIL_LINK_SUFFIX = "/source/frtib-ipr-2026-04.pdf#page=6"
 SEPTEMBER_LINK_SUFFIX = "/source/frtib-ipr-2025-09.pdf#page=1"
+
+_NONEMPTY_UNIT_DIAGNOSTICS = (
+    "must be a nonempty string",
+    "canonical_unit",
+)
+
+
+def _probe_metric_unit_validation(metrics_path: Path, returns_path: Path, doc_root: Path) -> None:
+    payload = _load(metrics_path)
+    probe_facts = [dict(fact) for fact in payload["facts"]]
+    probe_facts[0]["unit"] = "percent_per_year"
+    probe_facts[0]["value"] = 31.025
+    probe_path = metrics_path.with_name("metrics-facts-probe-unit.json")
+    _write_json(probe_path, {**payload, "facts": probe_facts})
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.unit.*canonical_unit"):
+        adapt_metric_facts(probe_path, returns_path, doc_root)
 
 
 class _RecordRowLinks(HTMLParser):
@@ -181,6 +198,7 @@ def test_real_document_metrics_cli_m1r_join_golden_output(tmp_path: Path) -> Non
         output_path.read_text(encoding="utf-8"),
         record_ids,
     )
+    _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
 def test_real_document_metrics_cli_accepts_negative_annual_return(tmp_path: Path) -> None:
@@ -199,6 +217,7 @@ def test_real_document_metrics_cli_accepts_negative_annual_return(tmp_path: Path
     html = output_path.read_text(encoding="utf-8")
     assert "Annual return: -5.00% (12 monthly returns)" in html
     assert "Annual volatility: 13.41% (12 monthly returns)" in html
+    _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
 def test_real_document_metrics_cli_accepts_zero_volatility_and_drawdown(
@@ -221,6 +240,7 @@ def test_real_document_metrics_cli_accepts_zero_volatility_and_drawdown(
     assert "Annual return: 31.03% (12 monthly returns)" in html
     assert "Annual volatility: 0.00% (12 monthly returns)" in html
     assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
+    _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
 def test_real_document_metrics_cli_accepts_negative_return_with_zero_dispersion(
@@ -245,6 +265,7 @@ def test_real_document_metrics_cli_accepts_negative_return_with_zero_dispersion(
     assert "Annual return: -5.00% (12 monthly returns)" in html
     assert "Annual volatility: 0.00% (12 monthly returns)" in html
     assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
+    _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
 def test_real_document_metrics_link_every_return_page() -> None:
@@ -265,6 +286,7 @@ def test_real_document_metrics_link_every_return_page() -> None:
     )
     record_ids = {record.record_id for record in store.records}
     _assert_m1r_golden_metrics_and_twelve_links(html, record_ids)
+    _probe_metric_unit_validation(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> bytes:
@@ -460,7 +482,32 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         (
             0,
             lambda fact: fact.update({"unit": ""}),
-            ("metrics.facts[0].unit must be a nonempty string",),
+            (
+                "metrics.facts[0].unit",
+                *_NONEMPTY_UNIT_DIAGNOSTICS,
+                "perf.annual_return",
+                "ratio_per_year",
+            ),
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": "   "}),
+            (
+                "metrics.facts[0].unit",
+                *_NONEMPTY_UNIT_DIAGNOSTICS,
+                "perf.annual_return",
+                "ratio_per_year",
+            ),
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": 123}),
+            (
+                "metrics.facts[0].unit",
+                *_NONEMPTY_UNIT_DIAGNOSTICS,
+                "perf.annual_return",
+                "ratio_per_year",
+            ),
         ),
         (
             1,
@@ -470,7 +517,32 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         (
             1,
             lambda fact: fact.update({"unit": ""}),
-            ("metrics.facts[1].unit must be a nonempty string",),
+            (
+                "metrics.facts[1].unit",
+                *_NONEMPTY_UNIT_DIAGNOSTICS,
+                "perf.annual_volatility",
+                "ratio_per_year",
+            ),
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": "   "}),
+            (
+                "metrics.facts[1].unit",
+                *_NONEMPTY_UNIT_DIAGNOSTICS,
+                "perf.annual_volatility",
+                "ratio_per_year",
+            ),
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": 123}),
+            (
+                "metrics.facts[1].unit",
+                *_NONEMPTY_UNIT_DIAGNOSTICS,
+                "perf.annual_volatility",
+                "ratio_per_year",
+            ),
         ),
         (
             1,
@@ -590,6 +662,7 @@ def test_committed_upstream_files_match_pins() -> None:
             assert fact["value"] >= 0
 
     adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
+    _probe_metric_unit_validation(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
 
 def test_joins_file_declares_m1r() -> None:

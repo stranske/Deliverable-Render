@@ -31,6 +31,17 @@ def _copy_pinned_trend_metrics(tmp_path: Path) -> tuple[Path, Path, Path]:
     return metrics_path, returns_path, Path("/frtib")
 
 
+def _probe_metric_unit_validation(metrics_path: Path, returns_path: Path, doc_root: Path) -> None:
+    payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    probe_facts = [dict(fact) for fact in payload["facts"]]
+    probe_facts[0]["unit"] = "percent_per_year"
+    probe_facts[0]["value"] = 31.025
+    probe_path = metrics_path.with_name("metrics-facts-probe-unit.json")
+    _write_json(probe_path, {**payload, "facts": probe_facts})
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.unit.*canonical_unit"):
+        adapt_metric_facts(probe_path, returns_path, doc_root)
+
+
 class _RecordRowLinks(HTMLParser):
     """Collect hrefs grouped by record_id from rendered record-list table rows."""
 
@@ -575,52 +586,72 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
         (
             0,
             lambda fact: fact.update({"unit": "percent_per_year", "value": 31.025}),
-            r"metrics\.facts\[0\]\.unit.*canonical_unit",
+            r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
         ),
         (
             0,
             lambda fact: fact.pop("unit"),
-            r"metrics\.facts\[0\]\.unit.*canonical_unit",
+            r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
         ),
         (
             0,
             lambda fact: fact.update({"unit": ""}),
-            r"metrics\.facts\[0\]\.unit must be a nonempty string",
+            r"metrics\.facts\[0\]\.unit must be a nonempty string.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": "   "}),
+            r"metrics\.facts\[0\]\.unit must be a nonempty string.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": 123}),
+            r"metrics\.facts\[0\]\.unit must be a nonempty string.*perf\.annual_return.*canonical_unit",
         ),
         (
             1,
             lambda fact: fact.pop("unit"),
-            r"metrics\.facts\[1\]\.unit.*canonical_unit",
+            r"metrics\.facts\[1\]\.unit.*perf\.annual_volatility.*canonical_unit",
         ),
         (
             1,
             lambda fact: fact.update({"unit": ""}),
-            r"metrics\.facts\[1\]\.unit must be a nonempty string",
+            r"metrics\.facts\[1\]\.unit must be a nonempty string.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": "   "}),
+            r"metrics\.facts\[1\]\.unit must be a nonempty string.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": 123}),
+            r"metrics\.facts\[1\]\.unit must be a nonempty string.*perf\.annual_volatility.*canonical_unit",
         ),
         (
             1,
             lambda fact: fact.update({"unit": "ratio"}),
-            r"metrics\.facts\[1\]\.unit.*canonical_unit",
+            r"metrics\.facts\[1\]\.unit.*perf\.annual_volatility.*canonical_unit",
         ),
         (
             1,
             lambda fact: fact.update({"value": -0.13414272927811563}),
-            r"metrics\.facts\[1\]\.value.*non_negative",
+            r"metrics\.facts\[1\]\.value.*perf\.annual_volatility.*non_negative",
         ),
         (
             2,
             lambda fact: fact.update({"value": -0.05702152000000005}),
-            r"metrics\.facts\[2\]\.value.*non_negative",
+            r"metrics\.facts\[2\]\.value.*perf\.max_drawdown.*non_negative",
         ),
         (
             2,
             lambda fact: fact.update({"unit": "percent"}),
-            r"metrics\.facts\[2\]\.unit.*canonical_unit",
+            r"metrics\.facts\[2\]\.unit.*perf\.max_drawdown.*canonical_unit",
         ),
         (
             2,
             lambda fact: fact.update({"unit": "ratio_per_year"}),
-            r"metrics\.facts\[2\]\.unit.*canonical_unit",
+            r"metrics\.facts\[2\]\.unit.*perf\.max_drawdown.*canonical_unit",
         ),
     ],
 )
@@ -653,6 +684,7 @@ def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path)
         "Annual volatility: 0.00% (2 monthly returns)",
         "Maximum drawdown: 0.00% (2 monthly returns)",
     ]
+    _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
 
 def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: Path) -> None:
@@ -666,6 +698,7 @@ def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: 
     assert texts[0] == "Annual return: -5.00% (12 monthly returns)"
     assert texts[1] == "Annual volatility: 13.41% (12 monthly returns)"
     assert texts[2] == "Maximum drawdown: 5.70% (12 monthly returns)"
+    _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
 
 @pytest.mark.parametrize(
