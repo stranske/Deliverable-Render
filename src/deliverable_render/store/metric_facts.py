@@ -115,6 +115,15 @@ def _load_fact_set(raw_bytes: bytes, label: str) -> list[dict[str, Any]]:
     return facts
 
 
+def _sha256_hex_for_path(path: str, cache: dict[str, str]) -> str:
+    cached = cache.get(path)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    cache[path] = digest
+    return digest
+
+
 def _resolve_blob_path(blob_path: str, document_root: Path, field: str) -> str:
     if (
         Path(blob_path).is_absolute()
@@ -158,6 +167,7 @@ def adapt_metric_facts(
 
     records: list[Record] = []
     documents_by_id: dict[str, str] = {}
+    file_hash_cache: dict[str, str] = {}
 
     for index, fact in enumerate(metrics_facts):
         prefix = f"metrics.facts[{index}]"
@@ -340,6 +350,18 @@ def adapt_metric_facts(
                     f"conflicting blob_path for source {source_id!r}: "
                     f"{existing_path!r} vs {resolved_path!r}"
                 )
+            if source_id not in documents_by_id:
+                resolved_file = Path(resolved_path)
+                if resolved_file.is_file():
+                    try:
+                        file_digest = _sha256_hex_for_path(resolved_path, file_hash_cache)
+                    except FileNotFoundError:
+                        file_digest = None
+                    if file_digest is not None and file_digest != source_id:
+                        raise StoreValidationError(
+                            f"returns[{ref_id}]: mirror file at {resolved_path!r} has digest "
+                            f"{file_digest!r}, expected evidence.source_id {source_id!r}"
+                        )
             documents_by_id[source_id] = resolved_path
 
             pointers.append(

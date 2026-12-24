@@ -24,6 +24,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         store = adapt_metric_facts(args.metrics, args.returns, args.document_root)
+        source_paths = tuple(Path(document.path) for document in store.documents)
+        checked = sum(1 for path in source_paths if path.is_file())
+        missing = len(source_paths) - checked
+        print(
+            f"render-metrics: {checked} source document(s) checked, {missing} missing",
+            file=sys.stderr,
+        )
         html = render_html(
             store,
             RenderSpec(
