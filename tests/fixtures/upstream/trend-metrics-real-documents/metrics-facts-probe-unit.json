@@ -1,0 +1,136 @@
+{
+  "schema_version": "fact-set/v1",
+  "producer": "stranske/Trend_Model_Project",
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:9dd3de1989520b1d7805fabe558d3dc61b1970b726739157c75591a6d222a7a8",
+      "ontology_key": "perf.annual_return",
+      "entity_ref": "fund:tsp_c_fund",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "value": 31.025,
+      "unit": "percent_per_year",
+      "window_start": "2025-05-31",
+      "window_end": "2026-04-30",
+      "frequency": "M",
+      "status": "asserted",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "evidence:sha256:87efa5117777a68a2c4c8f3a338cdddb8d0e7466330ee843ad7612e428a139ba",
+        "fact_ref": "var:9dd3de1989520b1d7805fabe558d3dc61b1970b726739157c75591a6d222a7a8",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "perf.annual_return computed by trend_analysis.io.fact_set_metrics from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:933216032c82d68fe89e8fcb12654af140e0b0c34d31f92ec9ed2a84960b3455",
+      "ontology_key": "perf.annual_volatility",
+      "entity_ref": "fund:tsp_c_fund",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "value": 0.13414272927811563,
+      "unit": "ratio_per_year",
+      "window_start": "2025-05-31",
+      "window_end": "2026-04-30",
+      "frequency": "M",
+      "status": "asserted",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "evidence:sha256:8421f980e1a247894a68c8ecd4a1a72e683d2502d7a09ada9ae1ff0f7f7f4e04",
+        "fact_ref": "var:933216032c82d68fe89e8fcb12654af140e0b0c34d31f92ec9ed2a84960b3455",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "perf.annual_volatility computed by trend_analysis.io.fact_set_metrics from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:8a09fe2f056c0c61280bc775f451ddd28079e039287eeedf202de9e0c56ee2f6",
+      "ontology_key": "perf.max_drawdown",
+      "entity_ref": "fund:tsp_c_fund",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "value": 0.05702152000000005,
+      "unit": "ratio",
+      "window_start": "2025-05-31",
+      "window_end": "2026-04-30",
+      "frequency": "M",
+      "status": "asserted",
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "evidence:sha256:4b5d6e20028d693e4fd4f106651f7b14db93d43f2aa7c5baca5618bc02b1a3f2",
+        "fact_ref": "var:8a09fe2f056c0c61280bc775f451ddd28079e039287eeedf202de9e0c56ee2f6",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "perf.max_drawdown computed by trend_analysis.io.fact_set_metrics from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      },
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      }
+    }
+  ]
+}

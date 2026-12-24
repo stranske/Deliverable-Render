@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import shutil
 import statistics
 from html.parser import HTMLParser
 from pathlib import Path
@@ -16,6 +17,29 @@ from deliverable_render.cli.render_metrics import main as render_metrics_main
 from deliverable_render.html import RenderSpec, render_html
 from deliverable_render.store import StoreValidationError
 from deliverable_render.store.metric_facts import adapt_metric_facts
+
+PINNED_TREND_METRICS_DIR = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "upstream" / "trend-metrics-real-documents"
+)
+
+
+def _copy_pinned_trend_metrics(tmp_path: Path) -> tuple[Path, Path, Path]:
+    metrics_path = tmp_path / "metrics-facts.json"
+    returns_path = tmp_path / "returns-facts.json"
+    shutil.copyfile(PINNED_TREND_METRICS_DIR / "metrics-facts.json", metrics_path)
+    shutil.copyfile(PINNED_TREND_METRICS_DIR / "returns-facts.json", returns_path)
+    return metrics_path, returns_path, Path("/frtib")
+
+
+def _probe_metric_unit_validation(metrics_path: Path, returns_path: Path, doc_root: Path) -> None:
+    payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    probe_facts = [dict(fact) for fact in payload["facts"]]
+    probe_facts[0]["unit"] = "percent_per_year"
+    probe_facts[0]["value"] = 31.025
+    probe_path = metrics_path.with_name("metrics-facts-probe-unit.json")
+    _write_json(probe_path, {**payload, "facts": probe_facts})
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.unit.*canonical_unit"):
+        adapt_metric_facts(probe_path, returns_path, doc_root)
 
 
 class _RecordRowLinks(HTMLParser):
@@ -554,6 +578,169 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
 
     with pytest.raises(StoreValidationError):
         adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+@pytest.mark.parametrize(
+    ("fact_index", "mutate", "match"),
+    [
+        (
+            0,
+            lambda fact: fact.update({"unit": "percent_per_year", "value": 31.025}),
+            r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": "percent", "value": 31.025}),
+            r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.pop("unit"),
+            r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": ""}),
+            r"metrics\.facts\[0\]\.unit must be a nonempty string.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": "   "}),
+            r"metrics\.facts\[0\]\.unit must be a nonempty string.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
+            lambda fact: fact.update({"unit": 123}),
+            r"metrics\.facts\[0\]\.unit must be a nonempty string.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.pop("unit"),
+            r"metrics\.facts\[1\]\.unit.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": ""}),
+            r"metrics\.facts\[1\]\.unit must be a nonempty string.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": "   "}),
+            r"metrics\.facts\[1\]\.unit must be a nonempty string.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": 123}),
+            r"metrics\.facts\[1\]\.unit must be a nonempty string.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": "ratio"}),
+            r"metrics\.facts\[1\]\.unit.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"unit": "percent_per_year", "value": 13.4142}),
+            r"metrics\.facts\[1\]\.unit.*perf\.annual_volatility.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"value": -0.13414272927811563}),
+            r"metrics\.facts\[1\]\.value.*perf\.annual_volatility.*non_negative",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"value": -0.05702152000000005}),
+            r"metrics\.facts\[2\]\.value.*perf\.max_drawdown.*non_negative",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"value": -0.1}),
+            r"metrics\.facts\[2\]\.value.*perf\.max_drawdown.*non_negative",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"unit": "percent"}),
+            r"metrics\.facts\[2\]\.unit.*perf\.max_drawdown.*canonical_unit",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"unit": "ratio_per_year"}),
+            r"metrics\.facts\[2\]\.unit.*perf\.max_drawdown.*canonical_unit",
+        ),
+    ],
+)
+def test_invalid_metric_unit_or_sign_are_refused(
+    tmp_path: Path,
+    fact_index: int,
+    mutate: Any,
+    match: str,
+) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    mutate(metrics_payload["facts"][fact_index])
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError, match=match):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["value"] = -0.05
+    metrics_payload["facts"][1]["value"] = 0.0
+    metrics_payload["facts"][2]["value"] = 0.0
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert [record.text for record in store.records] == [
+        "Annual return: -5.00% (2 monthly returns)",
+        "Annual volatility: 0.00% (2 monthly returns)",
+        "Maximum drawdown: 0.00% (2 monthly returns)",
+    ]
+    _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
+
+
+def test_issue_233_percent_per_year_probe_fixture_is_refused() -> None:
+    """Pinned probe encodes M1R annual return 31.025 in percent_per_year (issue #233)."""
+    probe_path = PINNED_TREND_METRICS_DIR / "metrics-facts-probe-unit.json"
+    returns_path = PINNED_TREND_METRICS_DIR / "returns-facts.json"
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.unit.*canonical_unit"):
+        adapt_metric_facts(probe_path, returns_path, Path("/frtib"))
+
+
+def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["value"] = -0.05
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    texts = [record.text for record in store.records]
+    assert texts[0] == "Annual return: -5.00% (12 monthly returns)"
+    assert texts[1] == "Annual volatility: 13.41% (12 monthly returns)"
+    assert texts[2] == "Maximum drawdown: 5.70% (12 monthly returns)"
+    _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
+
+
+def test_zero_volatility_and_drawdown_on_pinned_trend_metrics_remain_valid(
+    tmp_path: Path,
+) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][1]["value"] = 0.0
+    metrics_payload["facts"][2]["value"] = 0.0
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    texts = [record.text for record in store.records]
+    assert texts == [
+        "Annual return: 31.03% (12 monthly returns)",
+        "Annual volatility: 0.00% (12 monthly returns)",
+        "Maximum drawdown: 0.00% (12 monthly returns)",
+    ]
+    _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
 
 @pytest.mark.parametrize(

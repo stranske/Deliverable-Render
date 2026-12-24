@@ -18,6 +18,47 @@ METRIC_LABELS: dict[str, str] = {
     "perf.annual_volatility": "Annual volatility",
     "perf.max_drawdown": "Maximum drawdown",
 }
+METRIC_CANONICAL_UNITS: dict[str, str] = {
+    "perf.annual_return": "ratio_per_year",
+    "perf.annual_volatility": "ratio_per_year",
+    "perf.max_drawdown": "ratio",
+}
+METRIC_SIGN_RULES: dict[str, str] = {
+    "perf.annual_return": "any",
+    "perf.annual_volatility": "non_negative",
+    "perf.max_drawdown": "non_negative",
+}
+
+
+def _validate_metric_unit_and_sign(
+    ontology_key: str,
+    unit: Any,
+    value: float,
+    prefix: str,
+) -> None:
+    expected_unit = METRIC_CANONICAL_UNITS[ontology_key]
+    unit_field = f"{prefix}.unit"
+    if unit is None:
+        raise StoreValidationError(
+            f"{unit_field} is required for ontology_key {ontology_key!r} "
+            f"(canonical_unit rule: {expected_unit!r})"
+        )
+    if not isinstance(unit, str) or not unit.strip():
+        raise StoreValidationError(
+            f"{unit_field} must be a nonempty string for ontology_key {ontology_key!r} "
+            f"(canonical_unit rule: {expected_unit!r})"
+        )
+    if unit != expected_unit:
+        raise StoreValidationError(
+            f"{unit_field} {unit!r} must be {expected_unit!r} for ontology_key "
+            f"{ontology_key!r} (canonical_unit rule)"
+        )
+    sign_rule = METRIC_SIGN_RULES[ontology_key]
+    if sign_rule == "non_negative" and value < 0:
+        raise StoreValidationError(
+            f"{prefix}.value must be non-negative for ontology_key {ontology_key!r} "
+            f"({sign_rule} sign rule)"
+        )
 
 
 def _reject_nonfinite(value: str) -> None:
@@ -140,6 +181,7 @@ def adapt_metric_facts(
         window_start = _nonempty_str(fact.get("window_start"), f"{prefix}.window_start")
         window_end = _nonempty_str(fact.get("window_end"), f"{prefix}.window_end")
         value = _finite_number(fact.get("value"), f"{prefix}.value")
+        _validate_metric_unit_and_sign(ontology_key, fact.get("unit"), value, prefix)
 
         evidence = _mapping(fact.get("evidence"), f"{prefix}.evidence")
         if evidence.get("method") != "computed":
