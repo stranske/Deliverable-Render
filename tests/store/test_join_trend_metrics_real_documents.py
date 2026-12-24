@@ -101,58 +101,15 @@ def _load(path: Path) -> dict[str, Any]:
     return data
 
 
-def test_real_document_metrics_cli_accepts_negative_annual_return(tmp_path: Path) -> None:
-    work = tmp_path / "work"
-    shutil.copytree(FIXTURE_DIR, work)
-    metrics_path = work / "metrics-facts.json"
-    returns_path = work / "returns-facts.json"
-    output_path = tmp_path / "return-statistics.html"
-    argv = [
-        "--metrics",
-        str(metrics_path),
-        "--returns",
-        str(returns_path),
-        "--document-root",
-        str(DOCUMENT_ROOT),
-        "--out",
-        str(output_path),
-        "--title",
-        "Return statistics",
-    ]
-
-    metrics_payload = _load(metrics_path)
-    metrics_payload["facts"][0]["value"] = -0.05
-    _write_json(metrics_path, metrics_payload)
-
-    assert render_metrics_main(argv) == 0
-    html = output_path.read_text(encoding="utf-8")
-    assert "Annual return: -5.00% (12 monthly returns)" in html
-    assert "Annual volatility: 13.41% (12 monthly returns)" in html
-
-
-def test_real_document_metrics_link_every_return_page() -> None:
-    store = adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
-
-    assert len(store.records) == 3
-    assert all(record.entity_ref == "fund:tsp_c_fund" for record in store.records)
-    assert all(record.section == "Return statistics" for record in store.records)
-    assert all(record.period == "2025-05-31 to 2026-04-30" for record in store.records)
-    assert [record.text for record in store.records] == EXPECTED_TEXTS
-
-    html = render_html(
-        store,
-        RenderSpec(
-            title="Return statistics",
-            document_url_template="file://{path}#page={page}",
-        ),
-    )
+def _assert_m1r_golden_metrics_and_twelve_links(html: str, record_ids: set[str]) -> None:
+    """Pin M1R join output: 31.03% annual return and twelve source links per metric."""
     for text in EXPECTED_TEXTS:
         assert text in html
 
     parser = _RecordRowLinks()
     parser.feed(html)
-    assert set(parser.links_by_record) == {record.record_id for record in store.records}
-    assert len(parser.row_cells) == len(store.records)
+    assert set(parser.links_by_record) == record_ids
+    assert len(parser.row_cells) == len(record_ids)
     for cells in parser.row_cells:
         assert cells[:2] == ["fund:tsp_c_fund", "2025-05-31 to 2026-04-30"]
 
@@ -172,8 +129,8 @@ def test_real_document_metrics_link_every_return_page() -> None:
             "2026-03",
         ]
     }
-    for record in store.records:
-        hrefs = parser.links_by_record[record.record_id]
+    for record_id in record_ids:
+        hrefs = parser.links_by_record[record_id]
         assert len(hrefs) == 12
         april = [href for href in hrefs if href.endswith(APRIL_LINK_SUFFIX)]
         assert len(april) == 1
@@ -187,6 +144,103 @@ def test_real_document_metrics_link_every_return_page() -> None:
             assert href.endswith(".pdf#page=1")
             other_files.add(href.rsplit("/", 1)[1].removesuffix("#page=1"))
         assert other_files == expected_other_months
+
+
+def _render_metrics_argv(
+    metrics_path: Path,
+    returns_path: Path,
+    output_path: Path,
+) -> list[str]:
+    return [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(DOCUMENT_ROOT),
+        "--out",
+        str(output_path),
+        "--title",
+        "Return statistics",
+    ]
+
+
+def test_real_document_metrics_cli_m1r_join_golden_output(tmp_path: Path) -> None:
+    """Unchanged pinned inputs through render-metrics must match the M1R join contract."""
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE_DIR, work)
+    metrics_path = work / "metrics-facts.json"
+    returns_path = work / "returns-facts.json"
+    output_path = tmp_path / "return-statistics.html"
+
+    store = adapt_metric_facts(metrics_path, returns_path, DOCUMENT_ROOT)
+    record_ids = {record.record_id for record in store.records}
+
+    assert render_metrics_main(_render_metrics_argv(metrics_path, returns_path, output_path)) == 0
+    _assert_m1r_golden_metrics_and_twelve_links(
+        output_path.read_text(encoding="utf-8"),
+        record_ids,
+    )
+
+
+def test_real_document_metrics_cli_accepts_negative_annual_return(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE_DIR, work)
+    metrics_path = work / "metrics-facts.json"
+    returns_path = work / "returns-facts.json"
+    output_path = tmp_path / "return-statistics.html"
+    argv = _render_metrics_argv(metrics_path, returns_path, output_path)
+
+    metrics_payload = _load(metrics_path)
+    metrics_payload["facts"][0]["value"] = -0.05
+    _write_json(metrics_path, metrics_payload)
+
+    assert render_metrics_main(argv) == 0
+    html = output_path.read_text(encoding="utf-8")
+    assert "Annual return: -5.00% (12 monthly returns)" in html
+    assert "Annual volatility: 13.41% (12 monthly returns)" in html
+
+
+def test_real_document_metrics_cli_accepts_zero_volatility_and_drawdown(
+    tmp_path: Path,
+) -> None:
+    work = tmp_path / "work"
+    shutil.copytree(FIXTURE_DIR, work)
+    metrics_path = work / "metrics-facts.json"
+    returns_path = work / "returns-facts.json"
+    output_path = tmp_path / "return-statistics.html"
+    argv = _render_metrics_argv(metrics_path, returns_path, output_path)
+
+    metrics_payload = _load(metrics_path)
+    metrics_payload["facts"][1]["value"] = 0.0
+    metrics_payload["facts"][2]["value"] = 0.0
+    _write_json(metrics_path, metrics_payload)
+
+    assert render_metrics_main(argv) == 0
+    html = output_path.read_text(encoding="utf-8")
+    assert "Annual return: 31.03% (12 monthly returns)" in html
+    assert "Annual volatility: 0.00% (12 monthly returns)" in html
+    assert "Maximum drawdown: 0.00% (12 monthly returns)" in html
+
+
+def test_real_document_metrics_link_every_return_page() -> None:
+    store = adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
+
+    assert len(store.records) == 3
+    assert all(record.entity_ref == "fund:tsp_c_fund" for record in store.records)
+    assert all(record.section == "Return statistics" for record in store.records)
+    assert all(record.period == "2025-05-31 to 2026-04-30" for record in store.records)
+    assert [record.text for record in store.records] == EXPECTED_TEXTS
+
+    html = render_html(
+        store,
+        RenderSpec(
+            title="Return statistics",
+            document_url_template="file://{path}#page={page}",
+        ),
+    )
+    record_ids = {record.record_id for record in store.records}
+    _assert_m1r_golden_metrics_and_twelve_links(html, record_ids)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> bytes:
