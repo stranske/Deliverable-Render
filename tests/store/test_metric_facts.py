@@ -784,6 +784,28 @@ def test_metric_text_three_year_window_includes_annualised(tmp_path: Path) -> No
     assert store.records[0].text.startswith("Annual return, 3 years, annualised, net of fees, USD:")
 
 
+def test_metric_window_end_before_start_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_start"] = "2026-04-30"
+    metrics_payload["facts"][0]["window_end"] = "2025-04-30"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="window_end must be on or after window_start"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_leap_year_window_labels_one_year(tmp_path: Path) -> None:
+    """Feb 29 start dates use the last day of February in the anniversary year."""
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_start"] = "2016-02-29"
+    metrics_payload["facts"][0]["window_end"] = "2017-02-27"
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert store.records[0].text.startswith("Annual return, 1 year, net of fees, USD:")
+
+
 def test_issue_233_percent_per_year_probe_fixture_is_refused() -> None:
     """Pinned probe encodes M1R annual return 31.025 in percent_per_year (issue #233)."""
     probe_path = PINNED_TREND_METRICS_DIR / "metrics-facts-probe-unit.json"
