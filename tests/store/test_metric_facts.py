@@ -735,6 +735,36 @@ def test_metric_fact_without_return_basis_is_refused(tmp_path: Path) -> None:
         adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
+def test_metric_fact_without_currency_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0].pop("currency", None)
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.currency"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_invalid_currency_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["currency"] = "usd"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.currency"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_three_year_window_includes_annualised(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["window_start"] = "2023-05-01"
+        fact["window_end"] = "2026-04-30"
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert store.records[0].text.startswith("Annual return, 3 years, annualised, net of fees, USD:")
+
+
 def test_issue_233_percent_per_year_probe_fixture_is_refused() -> None:
     """Pinned probe encodes M1R annual return 31.025 in percent_per_year (issue #233)."""
     probe_path = PINNED_TREND_METRICS_DIR / "metrics-facts-probe-unit.json"
