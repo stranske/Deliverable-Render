@@ -46,12 +46,18 @@ _NONEMPTY_UNIT_DIAGNOSTICS = (
 )
 
 
-def _probe_metric_unit_validation(metrics_path: Path, returns_path: Path, doc_root: Path) -> None:
+def _probe_metric_unit_validation(
+    metrics_path: Path,
+    returns_path: Path,
+    doc_root: Path,
+    probe_path: Path | None = None,
+) -> None:
     payload = _load(metrics_path)
     probe_facts = [dict(fact) for fact in payload["facts"]]
     probe_facts[0]["unit"] = "percent_per_year"
     probe_facts[0]["value"] = 31.025
-    probe_path = metrics_path.with_name("metrics-facts-probe-unit.json")
+    if probe_path is None:
+        probe_path = metrics_path.with_name("metrics-facts-probe-unit.json")
     _write_json(probe_path, {**payload, "facts": probe_facts})
     with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.unit.*canonical_unit"):
         adapt_metric_facts(probe_path, returns_path, doc_root)
@@ -268,7 +274,7 @@ def test_real_document_metrics_cli_accepts_negative_return_with_zero_dispersion(
     _probe_metric_unit_validation(metrics_path, returns_path, DOCUMENT_ROOT)
 
 
-def test_real_document_metrics_link_every_return_page() -> None:
+def test_real_document_metrics_link_every_return_page(tmp_path: Path) -> None:
     store = adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
 
     assert len(store.records) == 3
@@ -286,7 +292,12 @@ def test_real_document_metrics_link_every_return_page() -> None:
     )
     record_ids = {record.record_id for record in store.records}
     _assert_m1r_golden_metrics_and_twelve_links(html, record_ids)
-    _probe_metric_unit_validation(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
+    _probe_metric_unit_validation(
+        METRICS_PATH,
+        RETURNS_PATH,
+        DOCUMENT_ROOT,
+        probe_path=tmp_path / "metrics-facts-probe-unit.json",
+    )
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> bytes:
@@ -629,7 +640,7 @@ def test_real_document_metrics_cli_refuses_invalid_unit_or_sign(
     assert output_path.read_bytes() == golden_html
 
 
-def test_committed_upstream_files_match_pins() -> None:
+def test_committed_upstream_files_match_pins(tmp_path: Path) -> None:
     pins = _load(PINS_PATH)
     assert set(pins) == {"inv-man-intake-real-documents-returns", "trend-metrics-real-documents"}
 
@@ -677,7 +688,12 @@ def test_committed_upstream_files_match_pins() -> None:
             assert fact["value"] >= 0
 
     adapt_metric_facts(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
-    _probe_metric_unit_validation(METRICS_PATH, RETURNS_PATH, DOCUMENT_ROOT)
+    _probe_metric_unit_validation(
+        METRICS_PATH,
+        RETURNS_PATH,
+        DOCUMENT_ROOT,
+        probe_path=tmp_path / "metrics-facts-probe-unit.json",
+    )
 
 
 def test_joins_file_declares_m1r() -> None:
