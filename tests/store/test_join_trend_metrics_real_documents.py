@@ -476,6 +476,11 @@ def test_altered_real_document_inputs_exit_2_before_publication(
         ),
         (
             0,
+            lambda fact: fact.update({"unit": "percent", "value": 31.025}),
+            ("metrics.facts[0].unit", "perf.annual_return", "canonical_unit"),
+        ),
+        (
+            0,
             lambda fact: fact.pop("unit"),
             ("metrics.facts[0].unit", "perf.annual_return", "canonical_unit"),
         ),

@@ -590,6 +590,11 @@ def test_invalid_metric_numeric_values_are_refused(tmp_path: Path, bad_value_jso
         ),
         (
             0,
+            lambda fact: fact.update({"unit": "percent", "value": 31.025}),
+            r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
+        ),
+        (
+            0,
             lambda fact: fact.pop("unit"),
             r"metrics\.facts\[0\]\.unit.*perf\.annual_return.*canonical_unit",
         ),
@@ -695,6 +700,14 @@ def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path)
         "Maximum drawdown: 0.00% (2 monthly returns)",
     ]
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
+
+
+def test_issue_233_percent_per_year_probe_fixture_is_refused() -> None:
+    """Pinned probe encodes M1R annual return 31.025 in percent_per_year (issue #233)."""
+    probe_path = PINNED_TREND_METRICS_DIR / "metrics-facts-probe-unit.json"
+    returns_path = PINNED_TREND_METRICS_DIR / "returns-facts.json"
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.unit.*canonical_unit"):
+        adapt_metric_facts(probe_path, returns_path, Path("/frtib"))
 
 
 def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: Path) -> None:
