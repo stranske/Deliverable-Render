@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.pptx.manifest import DeckBuildError, DeckManifest, build_deck
 from deliverable_render.store.communication import (
     CommunicationRenderError,
+    adapt_memo,
     adapt_profile,
     adapt_store,
     load_profile,
@@ -1367,3 +1369,307 @@ def test_native_invalid_pages_fail_validation_and_adapter(tmp_path: Path, page: 
     assert any(issue.code == "invalid-evidence-page" for issue in report.issues)
     with pytest.raises(CommunicationRenderError, match="zero-based evidence page required"):
         adapt_store(data, json.loads(PATHS.read_text()))
+
+
+def _corrected_63b_store(tmp_path: Path) -> Path:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    entry = data["entries"][0]
+    entry["thesis"] = "Assets of $63B"
+    entry["mentions"][0]["text"] = "Capital of $63B"
+    entry["mentions"][0]["src"]["quote"] = "Assets of $63B"
+    corrected = tmp_path / "corrected_63b.json"
+    corrected.write_text(json.dumps(data), encoding="utf-8")
+    return corrected
+
+
+def _docx_comm_args(store: Path, overlay: Path, out: Path, *extra: str) -> list[str]:
+    return [
+        "--profile",
+        "communication-synthesis",
+        "--store",
+        str(store),
+        "--document-paths",
+        str(PATHS),
+        "--memo-overlay",
+        str(overlay),
+        "--out",
+        str(out),
+        *extra,
+    ]
+
+
+def test_docx_memo_detects_stale_or_unpinned_overlay(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrected_store = _corrected_63b_store(tmp_path)
+    original_sha256 = hashlib.sha256(STORE.read_bytes()).hexdigest()
+
+    # (a1) Overlay pinned via store_sha256 renders cleanly against original $36B store
+    # and fails with exit 2 (preserving existing output even with --force) against $63B store.
+    sha_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    sha_overlay_data["store_sha256"] = original_sha256
+    sha_overlay = tmp_path / "overlay_sha_pinned.json"
+    sha_overlay.write_text(json.dumps(sha_overlay_data), encoding="utf-8")
+
+    sha_ok = tmp_path / "sha_ok.docx"
+    assert docx_main(_docx_comm_args(STORE, sha_overlay, sha_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $36B" in " ".join(p.text for p in Document(sha_ok).paragraphs)
+
+    for existing_output in (False, True):
+        for force in (False, True):
+            out = tmp_path / f"sha_stale_{existing_output}_{force}.docx"
+            preserved = b"previous reviewed memo bytes"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ("--force",) if force else ()
+            assert docx_main(_docx_comm_args(corrected_store, sha_overlay, out, *extra)) == 2
+            err = capsys.readouterr().err
+            assert "store_sha256" in err
+            assert "does not match store digest" in err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # (a2) Overlay pinned via row record_ids renders cleanly against original $36B store
+    # and fails with exit 2 (preserving existing output even with --force) against $63B store.
+    record_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    record_overlay_data["changes"][0]["record_ids"] = [f"record:{CAPITAL_MENTION}"]
+    record_overlay_data["continuity"] = []
+    record_overlay = tmp_path / "overlay_record_pinned.json"
+    record_overlay.write_text(json.dumps(record_overlay_data), encoding="utf-8")
+
+    record_ok = tmp_path / "record_ok.docx"
+    assert docx_main(_docx_comm_args(STORE, record_overlay, record_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $36B" in " ".join(p.text for p in Document(record_ok).paragraphs)
+
+    for existing_output in (False, True):
+        for force in (False, True):
+            out = tmp_path / f"record_stale_{existing_output}_{force}.docx"
+            preserved = b"previous reviewed memo bytes"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ("--force",) if force else ()
+            assert docx_main(_docx_comm_args(corrected_store, record_overlay, out, *extra)) == 2
+            err = capsys.readouterr().err
+            assert CAPITAL_MENTION in err
+            assert "absent from render store" in err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # (b) Unpinned overlay (communication_memo.json) against $63B store emits a stderr
+    # staleness/unpinned warning in default mode and fails with exit 2 before writing
+    # output under --strict.
+    unpinned_default_out = tmp_path / "unpinned_default.docx"
+    assert docx_main(_docx_comm_args(corrected_store, MEMO, unpinned_default_out)) == 0
+    default_err = capsys.readouterr().err
+    assert "render-docx-memo: warning:" in default_err
+    assert "unpinned" in default_err
+    assert "$36B" in default_err
+    assert "$63B" in default_err
+    assert unpinned_default_out.is_file()
+
+    for existing_output in (False, True):
+        for force in (False, True):
+            out = tmp_path / f"unpinned_strict_{existing_output}_{force}.docx"
+            preserved = b"previous reviewed memo bytes"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ("--strict", "--force") if force else ("--strict",)
+            assert docx_main(_docx_comm_args(corrected_store, MEMO, out, *extra)) == 2
+            strict_err = capsys.readouterr().err
+            assert "render-docx-memo: warning:" in strict_err
+            assert "unpinned" in strict_err
+            assert "$36B" in strict_err
+            assert "$63B" in strict_err
+            assert "strict mode rejects" in strict_err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+
+def test_docx_memo_continuity_and_source_provenance_handled_uniformly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrected_store = _corrected_63b_store(tmp_path)
+
+    # Continuity row citing a missing record via source fails before publication.
+    missing_source_overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    missing_source_overlay["continuity"][0]["source"] = f"record:{CAPITAL_MENTION}"
+    missing_source_path = tmp_path / "missing_continuity_source.json"
+    missing_source_path.write_text(json.dumps(missing_source_overlay), encoding="utf-8")
+
+    out = tmp_path / "continuity_missing.docx"
+    out.write_bytes(b"existing continuity")
+    assert (
+        docx_main(
+            _docx_comm_args(
+                corrected_store, missing_source_path, out, "--kind", "continuity", "--force"
+            )
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "continuity[0]" in err
+    assert CAPITAL_MENTION in err
+    assert out.read_bytes() == b"existing continuity"
+
+    # Continuity row matching store entry by entry id ('entry-1') warns on divergence in
+    # default mode and fails under --strict even if store_sha256 matches the new store.
+    divergent_continuity = json.loads(MEMO.read_text(encoding="utf-8"))
+    divergent_continuity["store_sha256"] = hashlib.sha256(corrected_store.read_bytes()).hexdigest()
+    divergent_continuity["changes"][0]["current_text"] = "Assets of $63B"
+    divergent_continuity["continuity"][0] = {
+        "canonical_section": "entry-1",
+        "prior_text": "Assets of $30B",
+        "current_text": "Assets of $36B",
+    }
+    divergent_path = tmp_path / "divergent_continuity.json"
+    divergent_path.write_text(json.dumps(divergent_continuity), encoding="utf-8")
+
+    cont_ok = tmp_path / "continuity_warn.docx"
+    assert (
+        docx_main(_docx_comm_args(corrected_store, divergent_path, cont_ok, "--kind", "continuity"))
+        == 0
+    )
+    warn_err = capsys.readouterr().err
+    assert "continuity[0] ('entry-1')" in warn_err
+    assert "$36B" in warn_err
+    assert "$63B" in warn_err
+    assert cont_ok.is_file()
+
+    cont_strict = tmp_path / "continuity_strict.docx"
+    assert (
+        docx_main(
+            _docx_comm_args(
+                corrected_store, divergent_path, cont_strict, "--kind", "continuity", "--strict"
+            )
+        )
+        == 2
+    )
+    assert "strict mode rejects" in capsys.readouterr().err
+    assert not cont_strict.exists()
+
+
+def test_docx_memo_nonmonetary_divergence_and_partial_pinning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    data["entries"].append(
+        {
+            "id": "entry-2",
+            "name": "Governance",
+            "first": "2025Q1",
+            "last": "2025Q2",
+            "thesis": "Policy revoked",
+            "mentions": [],
+        }
+    )
+    store_path = tmp_path / "governance_store.json"
+    store_path.write_text(json.dumps(data), encoding="utf-8")
+
+    # Pinned via store_sha256, but Governance prose diverged ("Policy unchanged" vs "Policy revoked").
+    overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    overlay["store_sha256"] = hashlib.sha256(store_path.read_bytes()).hexdigest()
+    overlay_path = tmp_path / "governance_overlay.json"
+    overlay_path.write_text(json.dumps(overlay), encoding="utf-8")
+
+    out_warn = tmp_path / "gov_warn.docx"
+    assert docx_main(_docx_comm_args(store_path, overlay_path, out_warn)) == 0
+    warn_err = capsys.readouterr().err
+    assert "continuity[0] ('Governance')" in warn_err
+    assert "diverges from matching store record text" in warn_err
+    assert out_warn.is_file()
+
+    out_strict = tmp_path / "gov_strict.docx"
+    assert docx_main(_docx_comm_args(store_path, overlay_path, out_strict, "--strict")) == 2
+    assert not out_strict.exists()
+    capsys.readouterr()
+
+    # Partial row pinning without store_sha256 flags the unpinned continuity row.
+    partial = json.loads(MEMO.read_text(encoding="utf-8"))
+    partial["changes"][0]["source"] = f"record:{CAPITAL_MENTION}"
+    partial["continuity"][0]["current_text"] = "Policy revoked"
+    partial_path = tmp_path / "partial_overlay.json"
+    partial_path.write_text(json.dumps(partial), encoding="utf-8")
+
+    partial_out = tmp_path / "partial_strict.docx"
+    assert docx_main(_docx_comm_args(store_path, partial_path, partial_out, "--strict")) == 2
+    partial_err = capsys.readouterr().err
+    assert "unpinned" in partial_err
+    assert "continuity[0]" in partial_err
+    assert not partial_out.exists()
+
+    # Row omitting monetary figures warns when store records cite $36B, unless it matches
+    # a non-monetary record such as the publication entry.
+    omits_figure = json.loads(MEMO.read_text(encoding="utf-8"))
+    omits_figure["store_sha256"] = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    omits_figure["changes"][0]["current_text"] = "Capital position reviewed"
+    omits_path = tmp_path / "omits_figure.json"
+    omits_path.write_text(json.dumps(omits_figure), encoding="utf-8")
+    omits_out = tmp_path / "omits_figure.docx"
+    assert docx_main(_docx_comm_args(STORE, omits_path, omits_out)) == 0
+    assert "omits store monetary figures [$36B]" in capsys.readouterr().err
+
+    pub_match = json.loads(MEMO.read_text(encoding="utf-8"))
+    pub_match["store_sha256"] = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    pub_match["changes"][0]["current_text"] = "Quarterly letter published"
+    pub_match_path = tmp_path / "pub_match.json"
+    pub_match_path.write_text(json.dumps(pub_match), encoding="utf-8")
+    pub_match_out = tmp_path / "pub_match.docx"
+    assert docx_main(_docx_comm_args(STORE, pub_match_path, pub_match_out, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_docx_memo_rejects_strict_with_legacy_and_malformed_provenance(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    legacy_out = tmp_path / "legacy.docx"
+    assert (
+        docx_main(
+            [
+                "--store",
+                str(FIXTURES / "consultant_change_minimal.json"),
+                "--out",
+                str(legacy_out),
+                "--strict",
+            ]
+        )
+        == 2
+    )
+    assert "--strict" in capsys.readouterr().err
+    assert not legacy_out.exists()
+
+    data, paths = load_profile(STORE, PATHS)
+    render_store = adapt_store(data, paths)
+
+    bad_sha = json.loads(MEMO.read_text(encoding="utf-8"))
+    bad_sha["store_sha256"] = "sha256:   "
+    bad_sha_path = tmp_path / "bad_sha.json"
+    bad_sha_path.write_text(json.dumps(bad_sha), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="memo store_sha256"):
+        adapt_memo(data, bad_sha_path, store_sha256="a" * 64, render_store=render_store)
+
+    pinned_sha = json.loads(MEMO.read_text(encoding="utf-8"))
+    pinned_sha["store_sha256"] = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    pinned_sha_path = tmp_path / "pinned_sha.json"
+    pinned_sha_path.write_text(json.dumps(pinned_sha), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="no store digest was provided"):
+        adapt_memo(data, pinned_sha_path)
+
+    bad_ids = json.loads(MEMO.read_text(encoding="utf-8"))
+    bad_ids["changes"][0]["record_ids"] = "not-a-list"
+    bad_ids_path = tmp_path / "bad_ids.json"
+    bad_ids_path.write_text(json.dumps(bad_ids), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="must be an array"):
+        adapt_memo(data, bad_ids_path, render_store=render_store)
+
+    empty_prefix = json.loads(MEMO.read_text(encoding="utf-8"))
+    empty_prefix["changes"][0]["source"] = "record:   "
+    empty_prefix_path = tmp_path / "empty_prefix.json"
+    empty_prefix_path.write_text(json.dumps(empty_prefix), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="must name a record ID"):
+        adapt_memo(data, empty_prefix_path, render_store=render_store)
+
+    missing_store_arg = json.loads(MEMO.read_text(encoding="utf-8"))
+    missing_store_arg["changes"][0]["record_ids"] = [CAPITAL_MENTION]
+    missing_store_arg_path = tmp_path / "missing_store_arg.json"
+    missing_store_arg_path.write_text(json.dumps(missing_store_arg), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="no adapted store was provided"):
+        adapt_memo(data, missing_store_arg_path)
