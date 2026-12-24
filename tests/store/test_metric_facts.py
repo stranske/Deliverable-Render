@@ -713,6 +713,19 @@ def test_metric_text_names_basis_currency_and_window(tmp_path: Path) -> None:
     )
 
 
+def test_deliberate_break_gate_metric_text_must_name_basis_currency_and_window(
+    tmp_path: Path,
+) -> None:
+    """Deliberate-break gate: pre-interop metric text without basis/currency must fail."""
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    expected = "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)"
+    legacy = "Annual return: 31.03% (12 monthly returns)"
+    assert store.records[0].text == expected
+    with pytest.raises(AssertionError):
+        assert store.records[0].text == legacy
+
+
 def test_metric_fact_without_return_basis_is_refused(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
