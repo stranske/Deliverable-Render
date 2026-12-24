@@ -1,10 +1,12 @@
 """Validation and CLI tests for docx memo renderer."""
 
+import errno
 import json
 from pathlib import Path
 
 import pytest
 
+from deliverable_render.cli import _output
 from deliverable_render.cli.render_docx import main
 from deliverable_render.docx.memo import (
     MemoValidationError,
@@ -111,3 +113,34 @@ def test_cli_cannot_replace_its_input_store(tmp_path: Path) -> None:
 
     assert main(["--store", str(store), "--out", str(store), "--force"]) == 2
     assert store.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expect_guidance"),
+    [(errno.ENOTSUP, True), (errno.EOPNOTSUPP, True), (errno.EACCES, False)],
+)
+def test_cli_output_link_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error_code: int,
+    expect_guidance: bool,
+) -> None:
+    output = tmp_path / "memo.docx"
+
+    def reject_link(source: str, destination: Path) -> None:
+        assert Path(source).read_bytes().startswith(b"PK")
+        assert destination == output
+        raise OSError(error_code, "filesystem diagnostic")
+
+    monkeypatch.setattr(_output.os, "link", reject_link)
+    assert main(["--store", str(FIXTURE), "--out", str(output)]) == 2
+
+    diagnostic = capsys.readouterr().err
+    assert "filesystem diagnostic" in diagnostic
+    assert ("compatible local folder" in diagnostic) is expect_guidance
+    if expect_guidance:
+        assert str(output) in diagnostic
+        assert "hard links" in diagnostic
+    assert not output.exists()
+    assert not list(tmp_path.iterdir())
