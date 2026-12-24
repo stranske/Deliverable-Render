@@ -353,8 +353,11 @@ def adapt_metric_facts(
             if source_id not in documents_by_id:
                 resolved_file = Path(resolved_path)
                 if resolved_file.is_file():
-                    file_digest = _sha256_hex_for_path(resolved_path, file_hash_cache)
-                    if file_digest != source_id:
+                    try:
+                        file_digest = _sha256_hex_for_path(resolved_path, file_hash_cache)
+                    except FileNotFoundError:
+                        file_digest = None
+                    if file_digest is not None and file_digest != source_id:
                         raise StoreValidationError(
                             f"returns[{ref_id}]: mirror file at {resolved_path!r} has digest "
                             f"{file_digest!r}, expected evidence.source_id {source_id!r}"

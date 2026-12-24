@@ -10,6 +10,7 @@ import statistics
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -958,6 +959,25 @@ def test_source_file_with_other_bytes_is_refused(tmp_path: Path) -> None:
     assert str(first_pdf.resolve()) in message or "jan_2024_letter.pdf" in message
     assert first_sha in message
     assert second_sha in message
+
+
+def test_source_disappears_before_digest_read_continues_rendering(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, first_pdf, _second_pdf = _build_fixture(tmp_path)
+    real_is_file = Path.is_file
+    first_pdf_resolved = first_pdf.resolve()
+
+    def is_file_then_remove(self: Path) -> bool:
+        if real_is_file(self) and self.resolve() == first_pdf_resolved:
+            first_pdf.unlink()
+            return True
+        return real_is_file(self)
+
+    with patch.object(Path, "is_file", is_file_then_remove):
+        store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    first_sha = hashlib.sha256(b"%PDF-1.4\n% synthetic january report\n").hexdigest()
+    assert any(doc.stable_id == first_sha for doc in store.documents)
+    assert not first_pdf.is_file()
 
 
 def test_missing_source_file_is_reported(
