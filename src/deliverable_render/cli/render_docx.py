@@ -116,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 force=args.force,
             )
+    except CommunicationRenderError as exc:
+        print(f"render-docx-memo: {exc}", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError) as exc:
         print(f"render-docx-memo: {exc}", file=sys.stderr)
         return 2
