@@ -220,6 +220,8 @@ def _build_fixture(
         }
         if metrics_frequency is not None:
             payload["frequency"] = metrics_frequency
+        payload["return_basis"] = "net"
+        payload["currency"] = "USD"
         return payload
 
     metrics_payload: dict[str, Any] = {
@@ -253,9 +255,9 @@ def test_each_metric_links_to_every_input_page(tmp_path: Path) -> None:
     assert all(record.section == "Return statistics" for record in store.records)
     assert all(record.period == "2024-01-31 to 2024-02-29" for record in store.records)
     assert [record.text for record in store.records] == [
-        "Annual return: 6.03% (2 monthly returns)",
-        "Annual volatility: 7.35% (2 monthly returns)",
-        "Maximum drawdown: 1.00% (2 monthly returns)",
+        "Annual return, 2024-01-31 to 2024-02-29, net of fees, USD: 6.03% (2 monthly returns)",
+        "Annual volatility, 2024-01-31 to 2024-02-29, net of fees, USD: 7.35% (2 monthly returns)",
+        "Maximum drawdown, 2024-01-31 to 2024-02-29, net of fees, USD: 1.00% (2 monthly returns)",
     ]
 
     html = render_html(
@@ -547,9 +549,9 @@ def test_non_monthly_returns_use_frequency_neutral_label(tmp_path: Path) -> None
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     assert [record.text for record in store.records] == [
-        "Annual return: 6.03% (2 returns)",
-        "Annual volatility: 7.35% (2 returns)",
-        "Maximum drawdown: 1.00% (2 returns)",
+        "Annual return, 2024-01-31 to 2024-02-29, net of fees, USD: 6.03% (2 returns)",
+        "Annual volatility, 2024-01-31 to 2024-02-29, net of fees, USD: 7.35% (2 returns)",
+        "Maximum drawdown, 2024-01-31 to 2024-02-29, net of fees, USD: 1.00% (2 returns)",
     ]
 
 
@@ -696,11 +698,230 @@ def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path)
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     assert [record.text for record in store.records] == [
-        "Annual return: -5.00% (2 monthly returns)",
-        "Annual volatility: 0.00% (2 monthly returns)",
-        "Maximum drawdown: 0.00% (2 monthly returns)",
+        "Annual return, 2024-01-31 to 2024-02-29, net of fees, USD: -5.00% (2 monthly returns)",
+        "Annual volatility, 2024-01-31 to 2024-02-29, net of fees, USD: 0.00% (2 monthly returns)",
+        "Maximum drawdown, 2024-01-31 to 2024-02-29, net of fees, USD: 0.00% (2 monthly returns)",
     ]
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_names_basis_currency_and_window(tmp_path: Path) -> None:
+    """Pinned C Fund 1-year window ending 2026-04-30 names basis, currency, and length."""
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert store.records[0].text == (
+        "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)"
+    )
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    annual_fact = metrics_payload["facts"][0]
+    assert annual_fact["entity_ref"] == "fund:tsp_c_fund"
+    assert annual_fact["window_end"] == "2026-04-30"
+    assert store.records[0].period.endswith(" to 2026-04-30")
+
+
+def test_deliberate_break_gate_metric_text_must_name_basis_currency_and_window(
+    tmp_path: Path,
+) -> None:
+    """Deliberate-break gate: omitting return_basis from the text must fail acceptance."""
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    expected = "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)"
+    without_basis = "Annual return, 1 year, USD: 31.03% (12 monthly returns)"
+    assert store.records[0].text == expected
+    with pytest.raises(AssertionError):
+        assert store.records[0].text == without_basis
+
+
+def test_metric_fact_without_return_basis_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0].pop("return_basis", None)
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.return_basis"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_non_computed_evidence_method_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["evidence"]["method"] = "extracted"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(
+        StoreValidationError,
+        match=r"metrics\.facts\[0\]\.evidence\.method must be 'computed'",
+    ):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_invalid_return_basis_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["return_basis"] = "after_fees"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.return_basis"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+@pytest.mark.parametrize(
+    "bad_basis",
+    ["", "   ", 123, True],
+)
+def test_metric_fact_non_string_return_basis_is_refused(tmp_path: Path, bad_basis: object) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["return_basis"] = bad_basis
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(
+        StoreValidationError,
+        match=r"metrics\.facts\[0\]\.return_basis must be a nonempty string",
+    ):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_uses_gross_return_basis_phrase(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["return_basis"] = "gross"
+    metrics_payload["facts"][0]["currency"] = "EUR"
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert "gross of fees, EUR:" in store.records[0].text
+
+
+def test_metric_fact_without_currency_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0].pop("currency", None)
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.currency"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_invalid_currency_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["currency"] = "usd"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.currency"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+@pytest.mark.parametrize(
+    ("bad_currency", "match"),
+    [
+        ("", r"metrics\.facts\[0\]\.currency must be a nonempty string"),
+        ("   ", r"metrics\.facts\[0\]\.currency must be a nonempty string"),
+        ("USDD", r"metrics\.facts\[0\]\.currency must be a three-letter ISO 4217 currency code"),
+        (123, r"metrics\.facts\[0\]\.currency must be a nonempty string"),
+    ],
+)
+def test_metric_fact_invalid_currency_shape_is_refused(
+    tmp_path: Path, bad_currency: object, match: str
+) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["currency"] = bad_currency
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=match):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_invalid_window_start_date_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_start"] = "not-a-date"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="window_start must be a valid ISO-8601"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_invalid_window_end_date_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_end"] = "2026-13-40"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="window_end must be a valid ISO-8601"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metrics_file_with_no_facts_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"] = []
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="metrics file contains no facts"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_three_year_window_includes_annualised(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["window_start"] = "2023-05-01"
+        fact["window_end"] = "2026-04-30"
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    records = store.records
+    assert records[0].text.startswith("Annual return, 3 years, annualised, net of fees, USD:")
+    assert records[1].text.startswith("Annual volatility, 3 years, annualised, net of fees, USD:")
+    assert records[2].text.startswith("Maximum drawdown, 3 years, net of fees, USD:")
+    assert "annualised" not in records[2].text
+
+
+def test_metric_text_non_whole_multi_year_window_is_annualised(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["window_start"] = "2023-05-01"
+        fact["window_end"] = "2026-04-29"
+    _write_json(metrics_path, metrics_payload)
+
+    records = adapt_metric_facts(metrics_path, returns_path, doc_root).records
+    assert records[0].text.startswith(
+        "Annual return, 2023-05-01 to 2026-04-29, annualised, net of fees, USD:"
+    )
+    assert records[1].text.startswith(
+        "Annual volatility, 2023-05-01 to 2026-04-29, annualised, net of fees, USD:"
+    )
+    assert records[2].text.startswith("Maximum drawdown, 2023-05-01 to 2026-04-29, net of fees")
+    assert "annualised" not in records[2].text
+
+
+def test_metric_window_near_max_date_uses_date_range_label(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["window_start"] = "9999-01-01"
+        fact["window_end"] = "9999-01-31"
+    _write_json(metrics_path, metrics_payload)
+
+    records = adapt_metric_facts(metrics_path, returns_path, doc_root).records
+    assert records[0].text.startswith("Annual return, 9999-01-01 to 9999-01-31, net of fees, USD:")
+    assert all("annualised" not in record.text for record in records)
+
+
+def test_metric_window_end_before_start_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_start"] = "2026-04-30"
+    metrics_payload["facts"][0]["window_end"] = "2025-04-30"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="window_end must be on or after window_start"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_text_leap_year_window_labels_one_year(tmp_path: Path) -> None:
+    """Feb 29 start dates use the last day of February in the anniversary year."""
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_start"] = "2016-02-29"
+    metrics_payload["facts"][0]["window_end"] = "2017-02-27"
+    _write_json(metrics_path, metrics_payload)
+
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert store.records[0].text.startswith("Annual return, 1 year, net of fees, USD:")
 
 
 def test_issue_233_percent_per_year_probe_fixture_is_refused() -> None:
@@ -719,9 +940,9 @@ def test_negative_annual_return_on_pinned_trend_metrics_remains_valid(tmp_path: 
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     texts = [record.text for record in store.records]
-    assert texts[0] == "Annual return: -5.00% (12 monthly returns)"
-    assert texts[1] == "Annual volatility: 13.41% (12 monthly returns)"
-    assert texts[2] == "Maximum drawdown: 5.70% (12 monthly returns)"
+    assert texts[0] == "Annual return, 1 year, net of fees, USD: -5.00% (12 monthly returns)"
+    assert texts[1] == "Annual volatility, 1 year, net of fees, USD: 13.41% (12 monthly returns)"
+    assert texts[2] == "Maximum drawdown, 1 year, net of fees, USD: 5.70% (12 monthly returns)"
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
 
@@ -737,9 +958,9 @@ def test_zero_volatility_and_drawdown_on_pinned_trend_metrics_remain_valid(
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
     texts = [record.text for record in store.records]
     assert texts == [
-        "Annual return: 31.03% (12 monthly returns)",
-        "Annual volatility: 0.00% (12 monthly returns)",
-        "Maximum drawdown: 0.00% (12 monthly returns)",
+        "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)",
+        "Annual volatility, 1 year, net of fees, USD: 0.00% (12 monthly returns)",
+        "Maximum drawdown, 1 year, net of fees, USD: 0.00% (12 monthly returns)",
     ]
     _probe_metric_unit_validation(metrics_path, returns_path, doc_root)
 
