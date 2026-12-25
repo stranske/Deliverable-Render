@@ -782,10 +782,11 @@ def test_metric_text_uses_gross_return_basis_phrase(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
     metrics_payload["facts"][0]["return_basis"] = "gross"
+    metrics_payload["facts"][0]["currency"] = "EUR"
     _write_json(metrics_path, metrics_payload)
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
-    assert "gross of fees, USD:" in store.records[0].text
+    assert "gross of fees, EUR:" in store.records[0].text
 
 
 def test_metric_fact_without_currency_is_refused(tmp_path: Path) -> None:
@@ -862,7 +863,11 @@ def test_metric_text_three_year_window_includes_annualised(tmp_path: Path) -> No
     _write_json(metrics_path, metrics_payload)
 
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
-    assert store.records[0].text.startswith("Annual return, 3 years, annualised, net of fees, USD:")
+    records = store.records
+    assert records[0].text.startswith("Annual return, 3 years, annualised, net of fees, USD:")
+    assert records[1].text.startswith("Annual volatility, 3 years, annualised, net of fees, USD:")
+    assert records[2].text.startswith("Maximum drawdown, 3 years, net of fees, USD:")
+    assert "annualised" not in records[2].text
 
 
 def test_metric_window_end_before_start_is_refused(tmp_path: Path) -> None:

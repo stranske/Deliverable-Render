@@ -428,7 +428,13 @@ def adapt_metric_facts(
             else "returns"
         )
         window_label, whole_years = _window_label(window_start, window_end)
-        annualised = ", annualised" if whole_years is not None and whole_years > 1 else ""
+        annualised = (
+            ", annualised"
+            if whole_years is not None
+            and whole_years > 1
+            and METRIC_CANONICAL_UNITS[ontology_key] == "ratio_per_year"
+            else ""
+        )
         basis_phrase = "net" if return_basis == "net" else "gross"
         metric_text = (
             f"{label}, {window_label}{annualised}, {basis_phrase} of fees, {currency}: "

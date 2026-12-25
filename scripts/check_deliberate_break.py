@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -213,6 +214,25 @@ def _parse_pytest_node_id_in_backticks(text: str) -> tuple[str, str] | None:
     return file_part, name_part
 
 
+_FAILURE_EXPECTATION_RE = re.compile(r"\b(?:fail|fails|failing|refused|raises)\b", re.IGNORECASE)
+_PASSING_CONTROL_RE = re.compile(r"\b(?:still\s+passes|passes)\b", re.IGNORECASE)
+
+
+def _break_line_failing_tests(break_line: str) -> list[str]:
+    """Return break-line test names tied to a failure expectation, not a passing control."""
+
+    matches = list(re.finditer(r"`(test_[A-Za-z_][A-Za-z0-9_]*)`", break_line))
+    failing: list[str] = []
+    for index, match in enumerate(matches):
+        stop = matches[index + 1].start() if index + 1 < len(matches) else len(break_line)
+        following = break_line[match.end() : stop]
+        if _PASSING_CONTROL_RE.search(following):
+            continue
+        if _FAILURE_EXPECTATION_RE.search(following) and match.group(1) not in failing:
+            failing.append(match.group(1))
+    return failing
+
+
 def _fallback_named_test_line(section: str, break_line: str) -> str:
     """Pick the acceptance line for the deliberate-break named test."""
 
@@ -223,11 +243,22 @@ def _fallback_named_test_line(section: str, break_line: str) -> str:
     break_tests = [
         match.group(1) for match in re.finditer(r"`(test_[A-Za-z_][A-Za-z0-9_]*)`", break_line)
     ]
-    for test_name in break_tests:
+    if not break_tests:
+        return named_lines[0]
+    failing = _break_line_failing_tests(break_line)
+    candidates = failing or break_tests
+    picked: list[str] = []
+    for test_name in candidates:
+        pattern = re.compile(rf"\b{re.escape(test_name)}\b")
         for line in named_lines:
-            if test_name in line:
-                return line
-    return named_lines[0]
+            if pattern.search(line) and line not in picked:
+                picked.append(line)
+                break
+    if len(picked) == 1:
+        return picked[0]
+    if not picked:
+        return named_lines[0]
+    return ""
 
 
 def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | None:
@@ -1029,13 +1060,85 @@ def _assertion_diff_lines(diff_text: str) -> Iterator[str]:
             yield line[:240]
 
 
-def _test_function_added(base: str, head: str, test_file: str, test_name: str, cwd: Path) -> bool:
-    """Return True when ``test_name`` is introduced on HEAD in ``test_file``."""
+def _git_show_file(ref: str, test_file: str, cwd: Path) -> str | None:
+    """Return ``test_file`` as stored at ``ref``, or None when it does not exist there."""
 
-    if not test_name:
+    try:
+        return _git(["show", f"{ref}:{test_file}"], cwd).stdout
+    except subprocess.CalledProcessError:
+        return None
+
+
+def _is_assertion_check(node: ast.AST) -> bool:
+    if isinstance(node, ast.Assert):
+        return True
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "raises":
+            return True
+        if isinstance(func, ast.Name) and func.id == "raises":
+            return True
+    return False
+
+
+def _test_function_checks(source: str | None) -> dict[str, int] | None:
+    """Map each top-level (and class-level) test function to its assert/raises count."""
+
+    if source is None:
+        return {}
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    functions: dict[str, int] = {}
+
+    def _record(name: str, node: ast.AST) -> None:
+        functions[name] = sum(1 for child in ast.walk(node) if _is_assertion_check(child))
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            _record(node.name, node)
+        elif isinstance(node, ast.ClassDef):
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    _record(f"{node.name}.{member.name}", member)
+    return functions
+
+
+def _diff_base(base: str, head: str, cwd: Path) -> str:
+    """Return the merge base that ``git diff base...head`` compares against."""
+
+    try:
+        return _git(["merge-base", base, head], cwd).stdout.strip() or base
+    except subprocess.CalledProcessError:
+        return base
+
+
+def _test_function_added(base: str, head: str, test_file: str, test_name: str, cwd: Path) -> bool:
+    """Return True when top-level ``test_name`` is absent at base and present at HEAD."""
+
+    function_name = test_name.split("[", 1)[0]
+    if not function_name:
         return False
-    completed = _git(["diff", f"{base}...{head}", "--", test_file], cwd)
-    return f"+def {test_name}" in completed.stdout
+    base_functions = _test_function_checks(
+        _git_show_file(_diff_base(base, head, cwd), test_file, cwd)
+    )
+    head_functions = _test_function_checks(_git_show_file(head, test_file, cwd))
+    if base_functions is None or head_functions is None:
+        return False
+    return function_name not in base_functions and function_name in head_functions
+
+
+def _existing_tests_keep_checks(base: str, head: str, test_file: str, cwd: Path) -> bool:
+    """Return True when every test function present at base keeps its assert/raises count."""
+
+    base_functions = _test_function_checks(
+        _git_show_file(_diff_base(base, head, cwd), test_file, cwd)
+    )
+    head_functions = _test_function_checks(_git_show_file(head, test_file, cwd))
+    if base_functions is None or head_functions is None:
+        return False
+    return all(head_functions.get(name, 0) >= count for name, count in base_functions.items())
 
 
 def _changed_assertions(
@@ -1047,19 +1150,28 @@ def _changed_assertions(
     *,
     deliberate_test_name: str | None = None,
 ) -> list[str]:
-    """Keep the legacy body argument without letting PR text waive tamper checks."""
+    """Keep the legacy body argument without letting PR text waive tamper checks.
+
+    Removed assertion lines are reported unless the deliberate-break test function is new
+    on HEAD and every existing test function in ``test_file`` keeps at least as many
+    assert/raises checks as it had at base (a one-for-one expectation update).
+    """
     status = _git(["diff", "--name-status", f"{base}...{head}", "--", test_file], cwd)
     if any(line.split("\t", 1)[0] == "A" for line in status.stdout.splitlines()):
-        return []
-    if deliberate_test_name and _test_function_added(
-        base, head, test_file, deliberate_test_name, cwd
-    ):
         return []
     completed = _git(
         ["diff", "--no-ext-diff", "--unified=0", f"{base}...{head}", "--", test_file],
         cwd,
     )
-    return list(_assertion_diff_lines(completed.stdout))
+    removed = list(_assertion_diff_lines(completed.stdout))
+    if (
+        removed
+        and deliberate_test_name
+        and _test_function_added(base, head, test_file, deliberate_test_name, cwd)
+        and _existing_tests_keep_checks(base, head, test_file, cwd)
+    ):
+        return []
+    return removed
 
 
 def _archive_ref(base: str, target: Path, cwd: Path) -> None:

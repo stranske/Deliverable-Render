@@ -133,28 +133,103 @@ def test_replacement_cannot_cover_duplicate_assertion_removals() -> None:
     assert list(_assertion_diff_lines(diff)) == [f"-{OLD}", f"-{OLD}"]
 
 
+_TAMPER_FILE = "tests/store/test_metric_facts.py"
+_NEW_TEST = "test_metric_text_names_basis_currency_and_window"
+_BASE_SOURCE = f"""
+def test_existing():
+    {OLD}
+"""
+_HEAD_ONE_FOR_ONE = f"""
+def test_existing():
+    {NEW}
+
+
+def {_NEW_TEST}():
+    assert True
+"""
+_HEAD_DROPPED_ASSERTION = f"""
+def test_existing():
+    pass
+
+
+def {_NEW_TEST}():
+    assert True
+"""
+
+
+def _fake_tamper_git(base_source: str, head_source: str, calls: list[list[str]]) -> object:
+    def fake_git(args: list[str], cwd: Path, **_kwargs: object) -> SimpleNamespace:
+        calls.append(args)
+        if "--name-status" in args:
+            return SimpleNamespace(stdout=f"M\t{_TAMPER_FILE}\n")
+        if "--unified=0" in args:
+            return SimpleNamespace(stdout=f"@@ -1 +1 @@\n-    {OLD}\n+    {NEW}\n")
+        if args[0] == "merge-base":
+            return SimpleNamespace(stdout="base-sha\n")
+        if args[0] == "show":
+            ref = args[1].split(":", 1)[0]
+            return SimpleNamespace(stdout=base_source if ref == "base-sha" else head_source)
+        raise AssertionError(f"unexpected git call: {args}")
+
+    return fake_git
+
+
 def test_tamper_check_skips_when_deliberate_break_test_function_is_new(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[list[str]] = []
-
-    def fake_git(args: list[str], cwd: Path, **_kwargs: object) -> SimpleNamespace:
-        calls.append(args)
-        if args[:3] == ["diff", "--name-status"] or args[1:3] == ["diff", "--name-status"]:
-            return SimpleNamespace(stdout="M\ttests/store/test_metric_facts.py\n")
-        if "unified=0" in args:
-            return SimpleNamespace(stdout=f"@@ -1 +1 @@\n-{OLD}\n+{NEW}\n")
-        return SimpleNamespace(stdout="+def test_metric_text_names_basis_currency_and_window\n")
-
-    monkeypatch.setattr(check_deliberate_break, "_git", fake_git)
+    monkeypatch.setattr(
+        check_deliberate_break, "_git", _fake_tamper_git(_BASE_SOURCE, _HEAD_ONE_FOR_ONE, calls)
+    )
     removed = check_deliberate_break._changed_assertions(
-        "base",
-        "head",
-        "tests/store/test_metric_facts.py",
-        tmp_path,
-        deliberate_test_name="test_metric_text_names_basis_currency_and_window",
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
     )
     assert removed == []
+    assert any("--unified=0" in call for call in calls)
+    assert any(call[0] == "show" for call in calls)
+
+
+def test_tamper_check_reports_removal_when_deliberate_test_already_exists(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+    base_with_test = _BASE_SOURCE + f"\n\ndef {_NEW_TEST}():\n    assert True\n"
+    monkeypatch.setattr(
+        check_deliberate_break, "_git", _fake_tamper_git(base_with_test, _HEAD_ONE_FOR_ONE, calls)
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+
+
+def test_tamper_check_reports_assertion_dropped_from_existing_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, _HEAD_DROPPED_ASSERTION, calls),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+
+
+def test_function_added_requires_exact_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+    head = _BASE_SOURCE + "\n\ndef test_existing_extra():\n    assert True\n"
+    monkeypatch.setattr(check_deliberate_break, "_git", _fake_tamper_git(_BASE_SOURCE, head, calls))
+    assert not check_deliberate_break._test_function_added(
+        "base", "head", _TAMPER_FILE, "test_existing", tmp_path
+    )
+    assert check_deliberate_break._test_function_added(
+        "base", "head", _TAMPER_FILE, "test_existing_extra[net]", tmp_path
+    )
 
 
 def test_unmatched_pr_metadata_has_no_assertion_exception(
@@ -239,3 +314,52 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
         "tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window"
     )
     assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
+
+
+def test_fallback_named_test_line_skips_passing_control_listed_first() -> None:
+    section = """\
+- Named test: `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`.
+- Named test: `tests/store/test_join_trend_metrics_real_documents.py::test_real_document_metrics_link_every_return_page` passes.
+"""
+    break_line = (
+        "Deliberate-break: drop `return_basis` from the text. Confirm "
+        "`test_real_document_metrics_link_every_return_page` still passes and "
+        "`test_metric_text_names_basis_currency_and_window` fails."
+    )
+    picked = _fallback_named_test_line(section, break_line)
+    assert "test_metric_text_names_basis_currency_and_window" in picked
+    assert "test_real_document_metrics_link_every_return_page" not in picked
+
+
+def test_fallback_named_test_line_returns_empty_when_failing_tests_are_ambiguous() -> None:
+    section = """\
+- Named test: `tests/a_test.py::test_alpha`.
+- Named test: `tests/b_test.py::test_beta`.
+"""
+    break_line = "Deliberate-break: confirm `test_alpha` fails and `test_beta` fails."
+    assert _fallback_named_test_line(section, break_line) == ""
+
+
+def test_fallback_named_test_line_matches_exact_identifier() -> None:
+    section = """\
+- Named test: `tests/a_test.py::test_alpha_extra`.
+- Named test: `tests/a_test.py::test_alpha`.
+"""
+    break_line = "Deliberate-break: confirm `test_alpha` fails."
+    assert _fallback_named_test_line(section, break_line).endswith("`tests/a_test.py::test_alpha`.")
+
+
+def test_parse_deliberate_break_spec_keeps_parameterized_node_id() -> None:
+    body = """\
+## Acceptance criteria
+- [ ] Named test: `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window[net]`.
+- [ ] Deliberate-break → revert: drop `return_basis` from the text. Confirm `test_metric_text_names_basis_currency_and_window` fails, then revert.
+
+`src/deliverable_render/store/metric_facts.py:224-235`: build the text.
+"""
+    spec = parse_deliberate_break_spec(body)
+    assert spec is not None
+    assert spec.test_file == "tests/store/test_metric_facts.py"
+    assert spec.test_id == (
+        "tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window[net]"
+    )
