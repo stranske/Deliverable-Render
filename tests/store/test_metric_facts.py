@@ -741,6 +741,18 @@ def test_metric_fact_without_return_basis_is_refused(tmp_path: Path) -> None:
         adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
+def test_metric_fact_non_computed_evidence_method_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["evidence"]["method"] = "extracted"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(
+        StoreValidationError,
+        match=r"metrics\.facts\[0\]\.evidence\.method must be 'computed'",
+    ):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
 def test_metric_fact_invalid_return_basis_is_refused(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
