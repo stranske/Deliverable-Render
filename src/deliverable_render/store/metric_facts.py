@@ -88,12 +88,22 @@ def _iso_date(value: Any, field: str) -> date:
         raise StoreValidationError(f"{field} must be a valid ISO-8601 date string") from exc
 
 
-def _add_years(start: date, years: int) -> date:
+def _add_years(start: date, years: int) -> date | None:
+    """Return the anniversary of ``start``, or None when it is past ``date.max``."""
+    if start.year + years > date.max.year:
+        return None
     try:
         return start.replace(year=start.year + years)
     except ValueError:
         # Feb 29 → last day of February in the target year.
         return start.replace(year=start.year + years, day=28)
+
+
+def _spans_more_than_one_year(window_start: str, window_end: str) -> bool:
+    first_anniversary = _add_years(_iso_date(window_start, "window_start"), 1)
+    return (
+        first_anniversary is not None and _iso_date(window_end, "window_end") >= first_anniversary
+    )
 
 
 def _window_label(window_start: str, window_end: str) -> tuple[str, int | None]:
@@ -103,7 +113,10 @@ def _window_label(window_start: str, window_end: str) -> tuple[str, int | None]:
     if end < start:
         raise StoreValidationError("window_end must be on or after window_start")
     for years in range(1, 501):
-        if _add_years(start, years) - timedelta(days=1) == end:
+        anniversary = _add_years(start, years)
+        if anniversary is None or anniversary - timedelta(days=1) > end:
+            break
+        if anniversary - timedelta(days=1) == end:
             if years == 1:
                 return "1 year", 1
             return f"{years} years", years
@@ -430,9 +443,8 @@ def adapt_metric_facts(
         window_label, whole_years = _window_label(window_start, window_end)
         annualised = (
             ", annualised"
-            if whole_years is not None
-            and whole_years > 1
-            and METRIC_CANONICAL_UNITS[ontology_key] == "ratio_per_year"
+            if METRIC_CANONICAL_UNITS[ontology_key] == "ratio_per_year"
+            and _spans_more_than_one_year(window_start, window_end)
             else ""
         )
         basis_phrase = "net" if return_basis == "net" else "gross"

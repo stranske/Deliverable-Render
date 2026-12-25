@@ -158,18 +158,27 @@ def {_NEW_TEST}():
 
 
 def _fake_tamper_git(base_source: str, head_source: str, calls: list[list[str]]) -> object:
+    expected = {
+        ("diff", "--name-status", "base...head", "--", _TAMPER_FILE): f"M\t{_TAMPER_FILE}\n",
+        (
+            "diff",
+            "--no-ext-diff",
+            "--unified=0",
+            "base...head",
+            "--",
+            _TAMPER_FILE,
+        ): f"@@ -1 +1 @@\n-    {OLD}\n+    {NEW}\n",
+        ("merge-base", "base", "head"): "base-sha\n",
+        ("show", f"base-sha:{_TAMPER_FILE}"): base_source,
+        ("show", f"head:{_TAMPER_FILE}"): head_source,
+    }
+
     def fake_git(args: list[str], cwd: Path, **_kwargs: object) -> SimpleNamespace:
         calls.append(args)
-        if "--name-status" in args:
-            return SimpleNamespace(stdout=f"M\t{_TAMPER_FILE}\n")
-        if "--unified=0" in args:
-            return SimpleNamespace(stdout=f"@@ -1 +1 @@\n-    {OLD}\n+    {NEW}\n")
-        if args[0] == "merge-base":
-            return SimpleNamespace(stdout="base-sha\n")
-        if args[0] == "show":
-            ref = args[1].split(":", 1)[0]
-            return SimpleNamespace(stdout=base_source if ref == "base-sha" else head_source)
-        raise AssertionError(f"unexpected git call: {args}")
+        key = tuple(args)
+        if key not in expected:
+            raise AssertionError(f"unexpected git call: {args}")
+        return SimpleNamespace(stdout=expected[key])
 
     return fake_git
 
@@ -185,8 +194,8 @@ def test_tamper_check_skips_when_deliberate_break_test_function_is_new(
         "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
     )
     assert removed == []
-    assert any("--unified=0" in call for call in calls)
-    assert any(call[0] == "show" for call in calls)
+    assert ["show", f"base-sha:{_TAMPER_FILE}"] in calls
+    assert ["show", f"head:{_TAMPER_FILE}"] in calls
 
 
 def test_tamper_check_reports_removal_when_deliberate_test_already_exists(
@@ -216,6 +225,49 @@ def test_tamper_check_reports_assertion_dropped_from_existing_test(
         "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
     )
     assert removed == [f"-    {OLD}"]
+
+
+@pytest.mark.parametrize(
+    ("base_check", "head_check"),
+    [
+        ("    with pytest.raises(ValueError):\n        int('x')", "    int('1')"),
+        ("    with raises(ValueError):\n        int('x')", "    int('1')"),
+    ],
+)
+def test_tamper_check_reports_dropped_raises_from_existing_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, base_check: str, head_check: str
+) -> None:
+    calls: list[list[str]] = []
+    base = f"def test_existing():\n{base_check}\n"
+    head = f"def test_existing():\n{head_check}\n\n\ndef {_NEW_TEST}():\n    assert True\n"
+    monkeypatch.setattr(check_deliberate_break, "_git", _fake_tamper_git(base, head, calls))
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+    assert check_deliberate_break._test_function_checks(base) == {"test_existing": 1}
+
+
+def test_verify_spec_strips_parameter_text_with_double_colon(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_changed(*_args: object, deliberate_test_name: str | None = None, **_kw: object):
+        seen["name"] = deliberate_test_name
+        return ["-    assert x"]
+
+    test_file = tmp_path / "tests" / "test_metric.py"
+    test_file.parent.mkdir()
+    test_file.write_text("def test_metric():\n    assert True\n", encoding="utf-8")
+    monkeypatch.setattr(check_deliberate_break, "_changed_assertions", fake_changed)
+    test_id = "tests/test_metric.py::test_metric[net::USD]"
+    spec = check_deliberate_break.DeliberateBreakSpec(
+        test_id, "tests/test_metric.py", "src/x.py", ("pytest", test_id)
+    )
+    result = check_deliberate_break.verify_spec(spec, base="base", head="head", cwd=tmp_path)
+    assert seen["name"] == "test_metric"
+    assert result["verdict"] == check_deliberate_break.VERDICT_BROKEN
 
 
 def test_function_added_requires_exact_name(
@@ -331,13 +383,18 @@ def test_fallback_named_test_line_skips_passing_control_listed_first() -> None:
     assert "test_real_document_metrics_link_every_return_page" not in picked
 
 
-def test_fallback_named_test_line_returns_empty_when_failing_tests_are_ambiguous() -> None:
+def test_ambiguous_failing_tests_still_produce_a_spec() -> None:
     section = """\
 - Named test: `tests/a_test.py::test_alpha`.
 - Named test: `tests/b_test.py::test_beta`.
 """
-    break_line = "Deliberate-break: confirm `test_alpha` fails and `test_beta` fails."
-    assert _fallback_named_test_line(section, break_line) == ""
+    break_line = "Deliberate-break: break `src/pkg/mod.py`; confirm `test_alpha` fails and `test_beta` fails."
+    assert _fallback_named_test_line(section, break_line).endswith("`tests/a_test.py::test_alpha`.")
+    spec = parse_deliberate_break_spec(
+        "## Acceptance criteria\n" + section + "- " + break_line + "\n"
+    )
+    assert spec is not None
+    assert spec.test_id == "tests/a_test.py::test_alpha"
 
 
 def test_fallback_named_test_line_matches_exact_identifier() -> None:

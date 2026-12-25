@@ -870,6 +870,38 @@ def test_metric_text_three_year_window_includes_annualised(tmp_path: Path) -> No
     assert "annualised" not in records[2].text
 
 
+def test_metric_text_non_whole_multi_year_window_is_annualised(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["window_start"] = "2023-05-01"
+        fact["window_end"] = "2026-04-29"
+    _write_json(metrics_path, metrics_payload)
+
+    records = adapt_metric_facts(metrics_path, returns_path, doc_root).records
+    assert records[0].text.startswith(
+        "Annual return, 2023-05-01 to 2026-04-29, annualised, net of fees, USD:"
+    )
+    assert records[1].text.startswith(
+        "Annual volatility, 2023-05-01 to 2026-04-29, annualised, net of fees, USD:"
+    )
+    assert records[2].text.startswith("Maximum drawdown, 2023-05-01 to 2026-04-29, net of fees")
+    assert "annualised" not in records[2].text
+
+
+def test_metric_window_near_max_date_uses_date_range_label(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    for fact in metrics_payload["facts"]:
+        fact["window_start"] = "9999-01-01"
+        fact["window_end"] = "9999-01-31"
+    _write_json(metrics_path, metrics_payload)
+
+    records = adapt_metric_facts(metrics_path, returns_path, doc_root).records
+    assert records[0].text.startswith("Annual return, 9999-01-01 to 9999-01-31, net of fees, USD:")
+    assert all("annualised" not in record.text for record in records)
+
+
 def test_metric_window_end_before_start_is_refused(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))

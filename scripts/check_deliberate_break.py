@@ -254,11 +254,11 @@ def _fallback_named_test_line(section: str, break_line: str) -> str:
             if pattern.search(line) and line not in picked:
                 picked.append(line)
                 break
-    if len(picked) == 1:
-        return picked[0]
     if not picked:
         return named_lines[0]
-    return ""
+    # Several candidates are all expected to fail: any of them proves the break, so run the
+    # first rather than returning nothing (which would skip verification silently).
+    return picked[0]
 
 
 def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | None:
@@ -1223,7 +1223,7 @@ def verify_spec(
 
     try:
         if enforce_tamper:
-            deliberate_test_name = spec.test_id.rpartition("::")[2] or None
+            deliberate_test_name = spec.test_id.split("[", 1)[0].rpartition("::")[2] or None
             tampered = _changed_assertions(
                 base,
                 head,
