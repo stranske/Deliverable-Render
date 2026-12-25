@@ -752,6 +752,22 @@ def test_metric_fact_invalid_return_basis_is_refused(tmp_path: Path) -> None:
         adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
+@pytest.mark.parametrize(
+    "bad_basis",
+    ["", "   ", 123, True],
+)
+def test_metric_fact_non_string_return_basis_is_refused(tmp_path: Path, bad_basis: object) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["return_basis"] = bad_basis
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(
+        StoreValidationError,
+        match=r"metrics\.facts\[0\]\.return_basis must be a nonempty string",
+    ):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
 def test_metric_text_uses_gross_return_basis_phrase(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
@@ -777,6 +793,35 @@ def test_metric_fact_invalid_currency_is_refused(tmp_path: Path) -> None:
     metrics_payload["facts"][0]["currency"] = "usd"
     _write_json(metrics_path, metrics_payload)
     with pytest.raises(StoreValidationError, match=r"metrics\.facts\[0\]\.currency"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+@pytest.mark.parametrize(
+    ("bad_currency", "match"),
+    [
+        ("", r"metrics\.facts\[0\]\.currency must be a nonempty string"),
+        ("   ", r"metrics\.facts\[0\]\.currency must be a nonempty string"),
+        ("USDD", r"metrics\.facts\[0\]\.currency must be a three-letter ISO 4217 currency code"),
+        (123, r"metrics\.facts\[0\]\.currency must be a nonempty string"),
+    ],
+)
+def test_metric_fact_invalid_currency_shape_is_refused(
+    tmp_path: Path, bad_currency: object, match: str
+) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["currency"] = bad_currency
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match=match):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metric_fact_invalid_window_start_date_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_start"] = "not-a-date"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="window_start must be a valid ISO-8601"):
         adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
