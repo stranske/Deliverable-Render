@@ -1,5 +1,7 @@
 """Regression coverage for assertion-removal detection across helper syncs."""
 
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +27,36 @@ def test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag() -
         "tests/store/test_communication_render_profile.py",
         "test_duplicate_store_option_rejected_without_overwriting_output",
     )
+
+
+def test_check_deliberate_break_script_is_mypy_clean() -> None:
+    """Regression: _fallback_marker else-branch must not assign str | None to a str binding."""
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy",
+            "scripts/check_deliberate_break.py",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_fallback_marker_parses_split_test_file_and_test_name() -> None:
+    markdown = """
+#### Acceptance criteria
+- [x] Named test: `tests/foo/test_bar.py` with `test_example` passes.
+- [x] Deliberate-break: break `src/pkg/module.py`, revert, verify named test fails.
+"""
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.test_id == "tests/foo/test_bar.py::test_example"
+    assert spec.break_file == "src/pkg/module.py"
 
 
 def test_issue_242_acceptance_prose_parses_deliberate_break_fallback() -> None:
