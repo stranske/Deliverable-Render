@@ -397,6 +397,24 @@ def test_duplicate_store_option_rejected_without_overwriting_output(
     assert "cannot be specified more than once" in html_err
     assert not html_err.startswith("render-html-hub:")
 
+    fresh_html_out = tmp_path / "fresh-hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--store",
+                str(second_store),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(fresh_html_out),
+            ]
+        )
+        == 2
+    )
+    assert not fresh_html_out.exists()
+
     deck_out = tmp_path / "deck.pptx"
     deck_out.write_bytes(preserved)
     pptx_args = [
