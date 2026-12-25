@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pptx.exc import PythonPptxError
 
+from deliverable_render.cli._argparse import StoreOnce, configure_parser, parse_cli_args
 from deliverable_render.cli._output import publish
 from deliverable_render.pptx.manifest import (
     DeckBuildError,
@@ -27,21 +28,26 @@ def _load_manifest_mapping(path: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Render a manifest-gated PowerPoint deck")
-    parser.add_argument("--store", required=True, type=Path)
-    parser.add_argument("--document-paths", required=True, type=Path)
-    parser.add_argument("--document-root", type=Path, default=None)
-    parser.add_argument("--manifest", required=True, type=Path)
-    parser.add_argument("--template", required=True, type=Path)
-    parser.add_argument("--prior-manifest", type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser = configure_parser(
+        argparse.ArgumentParser(description="Render a manifest-gated PowerPoint deck")
+    )
+    parser.add_argument("--store", required=True, type=Path, action=StoreOnce)
+    parser.add_argument("--document-paths", required=True, type=Path, action=StoreOnce)
+    parser.add_argument("--document-root", type=Path, default=None, action=StoreOnce)
+    parser.add_argument("--manifest", required=True, type=Path, action=StoreOnce)
+    parser.add_argument("--template", required=True, type=Path, action=StoreOnce)
+    parser.add_argument("--prior-manifest", type=Path, action=StoreOnce)
+    parser.add_argument("--out", required=True, type=Path, action=StoreOnce)
     parser.add_argument("--force", action="store_true")
     parser.add_argument(
         "--strict",
         action="store_true",
         help="Require every store record to be covered by an active record-source slide",
     )
-    args = parser.parse_args(argv)
+    parsed = parse_cli_args(parser, argv)
+    if isinstance(parsed, int):
+        return parsed
+    args = parsed
     try:
         store = adapt_profile(args.store, args.document_paths, document_root=args.document_root)
         manifest = DeckManifest.from_mapping(_load_manifest_mapping(args.manifest))

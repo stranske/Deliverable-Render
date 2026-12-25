@@ -368,6 +368,127 @@ def test_console_script_ignores_stale_global_path_entry(
     test_installed_console_commands_render_all_three_outputs(output_dir)
 
 
+def test_duplicate_store_option_rejected_without_overwriting_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    second_store = tmp_path / "second-store.json"
+    shutil.copyfile(STORE, second_store)
+    alternate_paths = tmp_path / "paths-alt.json"
+    shutil.copyfile(PATHS, alternate_paths)
+    preserved = b"pre-existing reviewed output"
+
+    html_out = tmp_path / "hub.html"
+    html_out.write_bytes(preserved)
+    html_args = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--out",
+        str(html_out),
+        "--force",
+    ]
+    assert html_main(html_args) == 2
+    assert html_out.read_bytes() == preserved
+    html_err = capsys.readouterr().err
+    assert "--store" in html_err
+    assert "cannot be specified more than once" in html_err
+    assert not html_err.startswith("render-html-hub:")
+
+    deck_out = tmp_path / "deck.pptx"
+    deck_out.write_bytes(preserved)
+    pptx_args = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--manifest",
+        str(MANIFEST),
+        "--template",
+        str(TEMPLATE),
+        "--out",
+        str(deck_out),
+        "--force",
+    ]
+    assert pptx_main(pptx_args) == 2
+    assert deck_out.read_bytes() == preserved
+    pptx_err = capsys.readouterr().err
+    assert "--store" in pptx_err
+    assert "cannot be specified more than once" in pptx_err
+
+    docx_out = tmp_path / "memo.docx"
+    docx_out.write_bytes(preserved)
+    docx_args = [
+        "--profile",
+        "communication-synthesis",
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--memo-overlay",
+        str(MEMO),
+        "--out",
+        str(docx_out),
+        "--force",
+    ]
+    assert docx_main(docx_args) == 2
+    assert docx_out.read_bytes() == preserved
+    docx_err = capsys.readouterr().err
+    assert "--store" in docx_err
+    assert "cannot be specified more than once" in docx_err
+
+    duplicate_out = tmp_path / "duplicate-out.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(html_out),
+                "--out",
+                str(duplicate_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert html_out.read_bytes() == preserved
+    assert not duplicate_out.exists()
+    out_err = capsys.readouterr().err
+    assert "--out" in out_err
+    assert "cannot be specified more than once" in out_err
+
+    paths_dup_out = tmp_path / "paths-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--document-paths",
+                str(alternate_paths),
+                "--out",
+                str(paths_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not paths_dup_out.exists()
+    paths_err = capsys.readouterr().err
+    assert "--document-paths" in paths_err
+    assert "cannot be specified more than once" in paths_err
+
+
 def test_missing_document_path_fails_before_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from deliverable_render.cli._argparse import StoreOnce, configure_parser, parse_cli_args
 from deliverable_render.cli._output import publish
 from deliverable_render.docx.memo import (
     StructuredStore,
@@ -23,20 +24,40 @@ from deliverable_render.store.communication import (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Render consultant memos to Word documents")
-    parser.add_argument("--store", required=True, type=Path, help="Structured store JSON path")
-    parser.add_argument("--out", required=True, type=Path, help="Output .docx path")
-    parser.add_argument(
-        "--profile", choices=("legacy", "communication-synthesis"), default="legacy"
+    parser = configure_parser(
+        argparse.ArgumentParser(description="Render consultant memos to Word documents")
     )
-    parser.add_argument("--document-paths", type=Path, help="Explicit source ID to local path JSON")
+    parser.add_argument(
+        "--store", required=True, type=Path, help="Structured store JSON path", action=StoreOnce
+    )
+    parser.add_argument(
+        "--out", required=True, type=Path, help="Output .docx path", action=StoreOnce
+    )
+    parser.add_argument(
+        "--profile",
+        choices=("legacy", "communication-synthesis"),
+        default="legacy",
+        action=StoreOnce,
+    )
+    parser.add_argument(
+        "--document-paths",
+        type=Path,
+        help="Explicit source ID to local path JSON",
+        action=StoreOnce,
+    )
     parser.add_argument(
         "--document-root",
         type=Path,
         default=None,
         help="Resolve relative paths in --document-paths against this folder",
+        action=StoreOnce,
     )
-    parser.add_argument("--memo-overlay", type=Path, help="Reviewed memo rows and period IDs JSON")
+    parser.add_argument(
+        "--memo-overlay",
+        type=Path,
+        help="Reviewed memo rows and period IDs JSON",
+        action=StoreOnce,
+    )
     parser.add_argument("--force", action="store_true", help="Replace an existing output")
     parser.add_argument(
         "--strict",
@@ -48,12 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("change", "continuity"),
         default="change",
         help="Memo type to render (default: change)",
+        action=StoreOnce,
     )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parsed = parse_cli_args(build_parser(), argv)
+    if isinstance(parsed, int):
+        return parsed
+    args = parsed
     try:
         if args.profile == "legacy":
             if (
