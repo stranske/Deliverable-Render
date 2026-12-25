@@ -26,11 +26,11 @@
       "--out",
       "{output}"
     ],
-    "commit": "1c4f3848259ed1b5a93afb7610a16e3f6242c5fb",
+    "commit": "4289b404087f772e48efb41ff5fac2059f25ccf1",
     "extras": [],
     "file": "metrics-facts.json",
     "output": "{output}/facts.json",
     "repo": "stranske/Trend_Model_Project",
-    "sha256": "38a5460efb7346d5aa0a97450810d44faf02a16b3d420767cb0562ed95173a49"
+    "sha256": "d26afb8273f82c111eba9dbe409487eac2f2afbbcdb20a8020ac3f5569725818"
   }
 }

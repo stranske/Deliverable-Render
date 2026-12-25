@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
+from datetime import date, timedelta
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -75,6 +77,64 @@ def _nonempty_str(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise StoreValidationError(f"{field} must be a nonempty string")
     return value
+
+
+def _iso_date(value: Any, field: str) -> date:
+    if not isinstance(value, str) or not value.strip():
+        raise StoreValidationError(f"{field} must be a nonempty ISO-8601 date string")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise StoreValidationError(f"{field} must be a valid ISO-8601 date string") from exc
+
+
+def _add_years(start: date, years: int) -> date | None:
+    """Return the anniversary of ``start``, or None when it is past ``date.max``."""
+    if start.year + years > date.max.year:
+        return None
+    try:
+        return start.replace(year=start.year + years)
+    except ValueError:
+        # Feb 29 → last day of February in the target year.
+        return start.replace(year=start.year + years, day=28)
+
+
+def _spans_more_than_one_year(window_start: str, window_end: str) -> bool:
+    first_anniversary = _add_years(_iso_date(window_start, "window_start"), 1)
+    return (
+        first_anniversary is not None and _iso_date(window_end, "window_end") >= first_anniversary
+    )
+
+
+def _window_label(window_start: str, window_end: str) -> tuple[str, int | None]:
+    """Return a human window label and whole-year count when the span is exact."""
+    start = _iso_date(window_start, "window_start")
+    end = _iso_date(window_end, "window_end")
+    if end < start:
+        raise StoreValidationError("window_end must be on or after window_start")
+    for years in range(1, 501):
+        anniversary = _add_years(start, years)
+        if anniversary is None or anniversary - timedelta(days=1) > end:
+            break
+        if anniversary - timedelta(days=1) == end:
+            if years == 1:
+                return "1 year", 1
+            return f"{years} years", years
+    return f"{window_start} to {window_end}", None
+
+
+def _return_basis(value: Any, field: str) -> str:
+    basis = _nonempty_str(value, field)
+    if basis not in ("net", "gross"):
+        raise StoreValidationError(f"{field} must be 'net' or 'gross'")
+    return basis
+
+
+def _currency_code(value: Any, field: str) -> str:
+    currency = _nonempty_str(value, field)
+    if not re.fullmatch(r"[A-Z]{3}", currency):
+        raise StoreValidationError(f"{field} must be a three-letter ISO 4217 currency code")
+    return currency
 
 
 def _finite_number(value: Any, field: str) -> float:
@@ -190,6 +250,8 @@ def adapt_metric_facts(
         entity_ref = _nonempty_str(fact.get("entity_ref"), f"{prefix}.entity_ref")
         window_start = _nonempty_str(fact.get("window_start"), f"{prefix}.window_start")
         window_end = _nonempty_str(fact.get("window_end"), f"{prefix}.window_end")
+        return_basis = _return_basis(fact.get("return_basis"), f"{prefix}.return_basis")
+        currency = _currency_code(fact.get("currency"), f"{prefix}.currency")
         value = _finite_number(fact.get("value"), f"{prefix}.value")
         _validate_metric_unit_and_sign(ontology_key, fact.get("unit"), value, prefix)
 
@@ -378,13 +440,25 @@ def adapt_metric_facts(
             if input_frequencies == {"M"} and metric_frequency in (None, "M")
             else "returns"
         )
+        window_label, whole_years = _window_label(window_start, window_end)
+        annualised = (
+            ", annualised"
+            if METRIC_CANONICAL_UNITS[ontology_key] == "ratio_per_year"
+            and _spans_more_than_one_year(window_start, window_end)
+            else ""
+        )
+        basis_phrase = "net" if return_basis == "net" else "gross"
+        metric_text = (
+            f"{label}, {window_label}{annualised}, {basis_phrase} of fees, {currency}: "
+            f"{value:.2%} ({len(pointers)} {returns_label})"
+        )
         records.append(
             Record(
                 record_id=variable_id,
                 entity_ref=entity_ref,
                 period=f"{window_start} to {window_end}",
                 section=SECTION_NAME,
-                text=f"{label}: {value:.2%} ({len(pointers)} {returns_label})",
+                text=metric_text,
                 evidence=tuple(pointers),
             )
         )
