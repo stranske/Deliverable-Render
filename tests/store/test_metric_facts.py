@@ -825,6 +825,24 @@ def test_metric_fact_invalid_window_start_date_is_refused(tmp_path: Path) -> Non
         adapt_metric_facts(metrics_path, returns_path, doc_root)
 
 
+def test_metric_fact_invalid_window_end_date_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["window_end"] = "2026-13-40"
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="window_end must be a valid ISO-8601"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_metrics_file_with_no_facts_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"] = []
+    _write_json(metrics_path, metrics_payload)
+    with pytest.raises(StoreValidationError, match="metrics file contains no facts"):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
 def test_metric_text_three_year_window_includes_annualised(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
     metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
