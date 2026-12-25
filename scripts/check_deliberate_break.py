@@ -253,10 +253,11 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | 
             test_file, test_name = node_id
         else:
             test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
-            test_name = _extract_fallback_test_name(named_line)
-            if not test_file_match or not test_name:
+            fallback_name = _extract_fallback_test_name(named_line)
+            if not test_file_match or fallback_name is None:
                 return None
             test_file = test_file_match.group(1)
+            test_name = fallback_name
     if not break_file:
         return None
     test_id = f"{test_file}::{test_name}"
@@ -301,7 +302,7 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
     )
     if text_mutation:
         implementation_paths = [
-            path
+            str(path)
             for path in re.findall(r"`(src/[^`:]+\.py)(?::[^`]+)?`", markdown)
             if "/" in path and not path.endswith("test_")
         ]
