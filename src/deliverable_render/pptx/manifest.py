@@ -192,13 +192,13 @@ def _resolve_static_asset(template_dir: Path, asset_name: str) -> Path:
 
 
 def _record_entry_prefix(record_id: str) -> str | None:
-    if "/mention/" in record_id:
-        prefix = record_id.rsplit("/mention/", 1)[0]
-        return prefix or None
     for suffix in ("/thesis", "/publication"):
         if record_id.endswith(suffix):
             prefix = record_id.removesuffix(suffix)
             return prefix or None
+    if "/mention/" in record_id:
+        prefix = record_id.rsplit("/mention/", 1)[0]
+        return prefix or None
     return None
 
 

@@ -141,6 +141,42 @@ def test_empty_store_query_fails_unless_allow_empty() -> None:
     assert "candidate record IDs: (none)" in empty_message
     assert "uncovered record IDs: (none)" in empty_message
 
+    all_covered_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "gov24",
+                    "title": "Gov 24",
+                    "layout": "Title and Content",
+                    "source": "record:gov-24",
+                },
+                {
+                    "slide_id": "gov25",
+                    "title": "Gov 25",
+                    "layout": "Title and Content",
+                    "source": "record:gov-25",
+                },
+                {
+                    "slide_id": "risk25",
+                    "title": "Risk 25",
+                    "layout": "Title and Content",
+                    "source": "record:risk-25",
+                },
+                {
+                    "slide_id": "appendix",
+                    "title": "Appendix",
+                    "layout": "Title and Content",
+                    "source": "record:does-not-exist",
+                },
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'appendix'") as covered_exc_info:
+        build_deck(TEMPLATE, all_covered_manifest, STORE, template_dir=FIXTURES)
+    covered_message = str(covered_exc_info.value)
+    assert "candidate record IDs: record:gov-24, record:gov-25, record:risk-25" in covered_message
+    assert "uncovered record IDs: (none)" in covered_message
+
     missing_static = DeckManifest.from_mapping(
         {
             "slides": [

@@ -2177,10 +2177,44 @@ def test_edited_mention_text_error_names_candidate_new_record_id(
     assert "slide_id 'liquidity-mention'" in multi_err
     assert "record:entry-2/mention/0000000000000000" in multi_err
     assert f"candidate record IDs: record:{entry2_mention_id}, record:entry-2/thesis; " in multi_err
-    assert f"record:{CAPITAL_MENTION}" in multi_err
-    assert "record:entry-1/thesis" in multi_err
-    assert "record:entry-1/publication" in multi_err
+    assert (
+        f"uncovered record IDs: record:{CAPITAL_MENTION}, record:entry-1/thesis, "
+        f"record:entry-1/publication, record:{entry2_mention_id}" in multi_err
+    )
     assert multi_out.read_bytes() == b"existing multi deck"
+
+    # Unknown entry prefix falls back to all uncovered/available record IDs (uncovered first).
+    unknown_prefix_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "liquidity-thesis",
+                    "title": "Liquidity Thesis",
+                    "layout": "Title and Content",
+                    "source": "record:entry-2/thesis",
+                },
+                {
+                    "slide_id": "missing-entry",
+                    "title": "Missing Entry",
+                    "layout": "Title and Content",
+                    "source": "record:entry-99/mention/0000000000000000",
+                },
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing-entry'") as unknown_exc_info:
+        build_deck(TEMPLATE, unknown_prefix_manifest, multi_adapted)
+    unknown_msg = str(unknown_exc_info.value)
+    assert "record:entry-99/mention/0000000000000000" in unknown_msg
+    assert (
+        f"candidate record IDs: record:{CAPITAL_MENTION}, record:entry-1/thesis, "
+        f"record:entry-1/publication, record:{entry2_mention_id}, record:entry-2/thesis; "
+        in unknown_msg
+    )
+    assert (
+        f"uncovered record IDs: record:{CAPITAL_MENTION}, record:entry-1/thesis, "
+        f"record:entry-1/publication, record:{entry2_mention_id}" in unknown_msg
+    )
 
     # Nonexistent ID with no matching entry prefix on synthetic_store.json falls back to
     # all uncovered/available record IDs (uncovered prioritized before covered).
@@ -2213,7 +2247,7 @@ def test_edited_mention_text_error_names_candidate_new_record_id(
     assert "uncovered record IDs: record:gov-25, record:risk-25" in synthetic_message
 
     # Also cover /thesis and /publication prefix extraction when missing.
-    thesis_missing_manifest = DeckManifest.from_mapping(
+    pub_missing_manifest = DeckManifest.from_mapping(
         {
             "slides": [
                 {
@@ -2226,7 +2260,26 @@ def test_edited_mention_text_error_names_candidate_new_record_id(
         }
     )
     with pytest.raises(DeckBuildError, match="slide_id 'missing-pub'") as pub_exc_info:
-        build_deck(TEMPLATE, thesis_missing_manifest, multi_adapted)
+        build_deck(TEMPLATE, pub_missing_manifest, multi_adapted)
     assert f"candidate record IDs: record:{entry2_mention_id}, record:entry-2/thesis; " in str(
         pub_exc_info.value
     )
+
+    no_thesis_data = deepcopy(multi_data)
+    no_thesis_data["entries"][1].pop("thesis", None)
+    no_thesis_store = adapt_store(no_thesis_data, json.loads(PATHS.read_text(encoding="utf-8")))
+    thesis_missing_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "missing-thesis",
+                    "title": "Missing Thesis",
+                    "layout": "Title and Content",
+                    "source": "record:entry-2/thesis",
+                }
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing-thesis'") as thesis_exc_info:
+        build_deck(TEMPLATE, thesis_missing_manifest, no_thesis_store)
+    assert f"candidate record IDs: record:{entry2_mention_id}; " in str(thesis_exc_info.value)
