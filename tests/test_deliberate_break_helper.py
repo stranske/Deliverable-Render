@@ -7,23 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 from scripts import check_deliberate_break
-from scripts.check_deliberate_break import (
-    _assertion_diff_lines,
-    _parse_pytest_node_from_named_line,
-    parse_deliberate_break_spec,
-)
+from scripts.check_deliberate_break import _assertion_diff_lines, parse_deliberate_break_spec
 
 OLD = "assert validate_store(without_page).valid  # validator allows document-only citations"
 NEW = "assert not validate_store(without_page).valid"
-
-
-def test_parse_pytest_node_helper_is_exported_from_synced_script() -> None:
-    """Consumer tests import this symbol; regression for predicted Workflows sync ImportError."""
-
-    import scripts.check_deliberate_break as mod
-
-    assert hasattr(mod, "_parse_pytest_node_from_named_line")
-    assert callable(mod._parse_pytest_node_from_named_line)
 
 
 def test_fallback_marker_returns_none_when_split_test_name_missing() -> None:
@@ -38,15 +25,18 @@ def test_fallback_marker_returns_none_when_split_test_name_missing() -> None:
 
 
 def test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag() -> None:
-    named = (
-        "- [x] Named test: `tests/store/test_communication_render_profile.py::"
-        "test_duplicate_store_option_rejected_without_overwriting_output` exits with "
-        "status `2` even with `--force`."
+    markdown = """
+#### Acceptance criteria
+- [x] Named test: `tests/store/test_communication_render_profile.py::test_duplicate_store_option_rejected_without_overwriting_output` exits with status `2` even with `--force`.
+- [x] Deliberate-break and revert: restore default argparse store behavior for --store in `src/deliverable_render/cli/render_html.py`, verify the named test fails, and revert.
+"""
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.test_id == (
+        "tests/store/test_communication_render_profile.py::"
+        "test_duplicate_store_option_rejected_without_overwriting_output"
     )
-    assert _parse_pytest_node_from_named_line(named) == (
-        "tests/store/test_communication_render_profile.py",
-        "test_duplicate_store_option_rejected_without_overwriting_output",
-    )
+    assert spec.break_file == "src/deliverable_render/cli/render_html.py"
 
 
 def test_deliberate_break_helper_collects_without_import_error() -> None:
@@ -70,7 +60,7 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
     combined = proc.stdout + proc.stderr
     assert proc.returncode == 0, combined
     assert "ImportError" not in combined
-    assert "_parse_pytest_node_from_named_line" in combined or "test_named_test_line" in combined
+    assert "test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag" in combined
 
 
 def test_check_deliberate_break_script_is_mypy_clean() -> None:
