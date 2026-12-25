@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.pptx.manifest import DeckBuildError, DeckManifest, build_deck
 from deliverable_render.store.communication import (
     CommunicationRenderError,
+    adapt_memo,
     adapt_profile,
     adapt_store,
     load_profile,
@@ -364,6 +366,409 @@ def test_console_script_ignores_stale_global_path_entry(
     output_dir = tmp_path / "outputs"
     output_dir.mkdir()
     test_installed_console_commands_render_all_three_outputs(output_dir)
+
+
+def test_duplicate_store_option_rejected_without_overwriting_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    second_store = tmp_path / "second-store.json"
+    shutil.copyfile(STORE, second_store)
+    alternate_paths = tmp_path / "paths-alt.json"
+    shutil.copyfile(PATHS, alternate_paths)
+    preserved = b"pre-existing reviewed output"
+
+    html_out = tmp_path / "hub.html"
+    html_out.write_bytes(preserved)
+    html_args = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--out",
+        str(html_out),
+        "--force",
+    ]
+    assert html_main(html_args) == 2
+    assert html_out.read_bytes() == preserved
+    html_err = capsys.readouterr().err
+    assert "--store" in html_err
+    assert "cannot be specified more than once" in html_err
+    assert not html_err.startswith("render-html-hub:")
+
+    fresh_html_out = tmp_path / "fresh-hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--store",
+                str(second_store),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(fresh_html_out),
+            ]
+        )
+        == 2
+    )
+    assert not fresh_html_out.exists()
+
+    deck_out = tmp_path / "deck.pptx"
+    deck_out.write_bytes(preserved)
+    pptx_args = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--manifest",
+        str(MANIFEST),
+        "--template",
+        str(TEMPLATE),
+        "--out",
+        str(deck_out),
+        "--force",
+    ]
+    assert pptx_main(pptx_args) == 2
+    assert deck_out.read_bytes() == preserved
+    pptx_err = capsys.readouterr().err
+    assert "--store" in pptx_err
+    assert "cannot be specified more than once" in pptx_err
+
+    docx_out = tmp_path / "memo.docx"
+    docx_out.write_bytes(preserved)
+    docx_args = [
+        "--profile",
+        "communication-synthesis",
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--memo-overlay",
+        str(MEMO),
+        "--out",
+        str(docx_out),
+        "--force",
+    ]
+    assert docx_main(docx_args) == 2
+    assert docx_out.read_bytes() == preserved
+    docx_err = capsys.readouterr().err
+    assert "--store" in docx_err
+    assert "cannot be specified more than once" in docx_err
+
+    duplicate_out = tmp_path / "duplicate-out.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(html_out),
+                "--out",
+                str(duplicate_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert html_out.read_bytes() == preserved
+    assert not duplicate_out.exists()
+    out_err = capsys.readouterr().err
+    assert "--out" in out_err
+    assert "cannot be specified more than once" in out_err
+
+    paths_dup_out = tmp_path / "paths-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--document-paths",
+                str(alternate_paths),
+                "--out",
+                str(paths_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not paths_dup_out.exists()
+    paths_err = capsys.readouterr().err
+    assert "--document-paths" in paths_err
+    assert "cannot be specified more than once" in paths_err
+
+    alternate_manifest = tmp_path / "manifest-alt.json"
+    shutil.copyfile(MANIFEST, alternate_manifest)
+    manifest_dup_out = tmp_path / "manifest-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--manifest",
+                str(alternate_manifest),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(manifest_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not manifest_dup_out.exists()
+    manifest_err = capsys.readouterr().err
+    assert "--manifest" in manifest_err
+    assert "cannot be specified more than once" in manifest_err
+
+    alternate_memo = tmp_path / "memo-alt.json"
+    shutil.copyfile(MEMO, alternate_memo)
+    memo_dup_out = tmp_path / "memo-dup.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--memo-overlay",
+                str(MEMO),
+                "--memo-overlay",
+                str(alternate_memo),
+                "--out",
+                str(memo_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not memo_dup_out.exists()
+    memo_err = capsys.readouterr().err
+    assert "--memo-overlay" in memo_err
+    assert "cannot be specified more than once" in memo_err
+
+    alternate_template = tmp_path / "template-alt.pptx"
+    shutil.copyfile(TEMPLATE, alternate_template)
+    template_dup_out = tmp_path / "template-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--template",
+                str(TEMPLATE),
+                "--template",
+                str(alternate_template),
+                "--out",
+                str(template_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not template_dup_out.exists()
+    template_err = capsys.readouterr().err
+    assert "--template" in template_err
+    assert "cannot be specified more than once" in template_err
+
+    alternate_prior = tmp_path / "prior-manifest.json"
+    shutil.copyfile(MANIFEST, alternate_prior)
+    prior_dup_out = tmp_path / "prior-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--prior-manifest",
+                str(MANIFEST),
+                "--prior-manifest",
+                str(alternate_prior),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(prior_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not prior_dup_out.exists()
+    prior_err = capsys.readouterr().err
+    assert "--prior-manifest" in prior_err
+    assert "cannot be specified more than once" in prior_err
+
+    kind_dup_out = tmp_path / "kind-dup.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--memo-overlay",
+                str(MEMO),
+                "--kind",
+                "change",
+                "--kind",
+                "continuity",
+                "--out",
+                str(kind_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not kind_dup_out.exists()
+    kind_err = capsys.readouterr().err
+    assert "--kind" in kind_err
+    assert "cannot be specified more than once" in kind_err
+
+    title_dup_out = tmp_path / "title-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--title",
+                "First title",
+                "--title",
+                "Second title",
+                "--out",
+                str(title_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not title_dup_out.exists()
+    title_err = capsys.readouterr().err
+    assert "--title" in title_err
+    assert "cannot be specified more than once" in title_err
+
+    view_dup_out = tmp_path / "view-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--view",
+                "list",
+                "--view",
+                "grid",
+                "--out",
+                str(view_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not view_dup_out.exists()
+    view_err = capsys.readouterr().err
+    assert "--view" in view_err
+    assert "cannot be specified more than once" in view_err
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    root_a.mkdir()
+    root_b.mkdir()
+    root_dup_out = tmp_path / "root-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--document-root",
+                str(root_a),
+                "--document-root",
+                str(root_b),
+                "--out",
+                str(root_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not root_dup_out.exists()
+    root_err = capsys.readouterr().err
+    assert "--document-root" in root_err
+    assert "cannot be specified more than once" in root_err
+
+
+def test_deliberate_break_duplicate_store_must_fail_then_restore(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Deliberate-break gate: overwriting --store must allow duplicate stores to render."""
+    from deliverable_render.cli._argparse import StoreOnce
+
+    second_store = tmp_path / "second-store.json"
+    shutil.copyfile(STORE, second_store)
+    broken_out = tmp_path / "broken-hub.html"
+    fixed_out = tmp_path / "fixed-hub.html"
+    shared_tail = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+    ]
+    broken_args = [*shared_tail, "--out", str(broken_out)]
+    fixed_args = [*shared_tail, "--out", str(fixed_out)]
+
+    def overwrite_only(
+        self,
+        parser,
+        namespace,
+        values,
+        option_string=None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+
+    original_call = StoreOnce.__call__
+    StoreOnce.__call__ = overwrite_only  # type: ignore[method-assign]
+    try:
+        assert html_main(broken_args) == 0
+        assert broken_out.exists()
+    finally:
+        StoreOnce.__call__ = original_call  # type: ignore[method-assign]
+
+    capsys.readouterr()
+    assert html_main(fixed_args) == 2
+    assert not fixed_out.exists()
+    err = capsys.readouterr().err
+    assert "--store" in err
+    assert "cannot be specified more than once" in err
 
 
 def test_missing_document_path_fails_before_output(
@@ -1367,3 +1772,917 @@ def test_native_invalid_pages_fail_validation_and_adapter(tmp_path: Path, page: 
     assert any(issue.code == "invalid-evidence-page" for issue in report.issues)
     with pytest.raises(CommunicationRenderError, match="zero-based evidence page required"):
         adapt_store(data, json.loads(PATHS.read_text()))
+
+
+def _corrected_63b_store(tmp_path: Path) -> Path:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    entry = data["entries"][0]
+    entry["thesis"] = "Assets of $63B"
+    entry["mentions"][0]["text"] = "Capital of $63B"
+    entry["mentions"][0]["src"]["quote"] = "Assets of $63B"
+    corrected = tmp_path / "corrected_63b.json"
+    corrected.write_text(json.dumps(data), encoding="utf-8")
+    return corrected
+
+
+def _docx_comm_args(store: Path, overlay: Path, out: Path, *extra: str) -> list[str]:
+    return [
+        "--profile",
+        "communication-synthesis",
+        "--store",
+        str(store),
+        "--document-paths",
+        str(PATHS),
+        "--memo-overlay",
+        str(overlay),
+        "--out",
+        str(out),
+        *extra,
+    ]
+
+
+def test_docx_memo_detects_stale_or_unpinned_overlay(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrected_store = _corrected_63b_store(tmp_path)
+    original_sha256 = hashlib.sha256(STORE.read_bytes()).hexdigest()
+
+    # (a1) Overlay pinned via store_sha256 renders cleanly against original $36B store
+    # and fails with exit 2 (preserving existing output even with --force) against $63B store.
+    sha_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    sha_overlay_data["store_sha256"] = original_sha256
+    sha_overlay = tmp_path / "overlay_sha_pinned.json"
+    sha_overlay.write_text(json.dumps(sha_overlay_data), encoding="utf-8")
+
+    sha_ok = tmp_path / "sha_ok.docx"
+    assert docx_main(_docx_comm_args(STORE, sha_overlay, sha_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $36B" in " ".join(p.text for p in Document(sha_ok).paragraphs)
+
+    sha_prefix_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    sha_prefix_overlay_data["store_sha256"] = f"sha256:{original_sha256}"
+    sha_prefix_overlay = tmp_path / "overlay_sha_prefix_pinned.json"
+    sha_prefix_overlay.write_text(json.dumps(sha_prefix_overlay_data), encoding="utf-8")
+    sha_prefix_ok = tmp_path / "sha_prefix_ok.docx"
+    assert docx_main(_docx_comm_args(STORE, sha_prefix_overlay, sha_prefix_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+
+    for existing_output in (False, True):
+        for force in (False, True):
+            out = tmp_path / f"sha_stale_{existing_output}_{force}.docx"
+            preserved = b"previous reviewed memo bytes"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ("--force",) if force else ()
+            assert docx_main(_docx_comm_args(corrected_store, sha_overlay, out, *extra)) == 2
+            err = capsys.readouterr().err
+            assert "store_sha256" in err
+            assert "does not match store digest" in err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # (a2) Overlay pinned via row record_ids renders cleanly against original $36B store
+    # and fails with exit 2 (preserving existing output even with --force) against $63B store.
+    record_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    record_overlay_data["changes"][0]["record_ids"] = [f"record:{CAPITAL_MENTION}"]
+    record_overlay_data["continuity"] = []
+    record_overlay = tmp_path / "overlay_record_pinned.json"
+    record_overlay.write_text(json.dumps(record_overlay_data), encoding="utf-8")
+
+    record_ok = tmp_path / "record_ok.docx"
+    assert docx_main(_docx_comm_args(STORE, record_overlay, record_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $36B" in " ".join(p.text for p in Document(record_ok).paragraphs)
+
+    for existing_output in (False, True):
+        for force in (False, True):
+            out = tmp_path / f"record_stale_{existing_output}_{force}.docx"
+            preserved = b"previous reviewed memo bytes"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ("--force",) if force else ()
+            assert docx_main(_docx_comm_args(corrected_store, record_overlay, out, *extra)) == 2
+            err = capsys.readouterr().err
+            assert CAPITAL_MENTION in err
+            assert "absent from render store" in err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # (b) Unpinned overlay (communication_memo.json) against $63B store emits a stderr
+    # staleness/unpinned warning in default mode and fails with exit 2 before writing
+    # output under --strict.
+    unpinned_default_out = tmp_path / "unpinned_default.docx"
+    assert docx_main(_docx_comm_args(corrected_store, MEMO, unpinned_default_out)) == 0
+    default_err = capsys.readouterr().err
+    assert "render-docx-memo: warning:" in default_err
+    assert "unpinned" in default_err
+    assert "$36B" in default_err
+    assert "$63B" in default_err
+    assert unpinned_default_out.is_file()
+
+    for existing_output in (False, True):
+        for force in (False, True):
+            out = tmp_path / f"unpinned_strict_{existing_output}_{force}.docx"
+            preserved = b"previous reviewed memo bytes"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ("--strict", "--force") if force else ("--strict",)
+            assert docx_main(_docx_comm_args(corrected_store, MEMO, out, *extra)) == 2
+            strict_err = capsys.readouterr().err
+            assert "render-docx-memo: warning:" in strict_err
+            assert "unpinned" in strict_err
+            assert "$36B" in strict_err
+            assert "$63B" in strict_err
+            assert "strict mode rejects" in strict_err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+
+def test_docx_memo_continuity_and_source_provenance_handled_uniformly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrected_store = _corrected_63b_store(tmp_path)
+
+    # Continuity row citing a missing record via source fails before publication.
+    missing_source_overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    missing_source_overlay["continuity"][0]["source"] = f"record:{CAPITAL_MENTION}"
+    missing_source_path = tmp_path / "missing_continuity_source.json"
+    missing_source_path.write_text(json.dumps(missing_source_overlay), encoding="utf-8")
+
+    out = tmp_path / "continuity_missing.docx"
+    out.write_bytes(b"existing continuity")
+    assert (
+        docx_main(
+            _docx_comm_args(
+                corrected_store, missing_source_path, out, "--kind", "continuity", "--force"
+            )
+        )
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "continuity[0]" in err
+    assert CAPITAL_MENTION in err
+    assert out.read_bytes() == b"existing continuity"
+
+    # Continuity row matching store entry by entry id ('entry-1') warns on divergence in
+    # default mode and fails under --strict even if store_sha256 matches the new store.
+    divergent_continuity = json.loads(MEMO.read_text(encoding="utf-8"))
+    divergent_continuity["store_sha256"] = hashlib.sha256(corrected_store.read_bytes()).hexdigest()
+    divergent_continuity["changes"][0]["current_text"] = "Assets of $63B"
+    divergent_continuity["continuity"][0] = {
+        "canonical_section": "entry-1",
+        "prior_text": "Assets of $30B",
+        "current_text": "Assets of $36B",
+    }
+    divergent_path = tmp_path / "divergent_continuity.json"
+    divergent_path.write_text(json.dumps(divergent_continuity), encoding="utf-8")
+
+    cont_ok = tmp_path / "continuity_warn.docx"
+    assert (
+        docx_main(_docx_comm_args(corrected_store, divergent_path, cont_ok, "--kind", "continuity"))
+        == 0
+    )
+    warn_err = capsys.readouterr().err
+    assert "continuity[0] ('entry-1')" in warn_err
+    assert "$36B" in warn_err
+    assert "$63B" in warn_err
+    assert cont_ok.is_file()
+
+    cont_strict = tmp_path / "continuity_strict.docx"
+    assert (
+        docx_main(
+            _docx_comm_args(
+                corrected_store, divergent_path, cont_strict, "--kind", "continuity", "--strict"
+            )
+        )
+        == 2
+    )
+    assert "strict mode rejects" in capsys.readouterr().err
+    assert not cont_strict.exists()
+
+
+def test_docx_memo_nonmonetary_divergence_and_partial_pinning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    data["entries"].append(
+        {
+            "id": "entry-2",
+            "name": "Governance",
+            "first": "2025Q1",
+            "last": "2025Q2",
+            "thesis": "Policy revoked",
+            "mentions": [],
+        }
+    )
+    store_path = tmp_path / "governance_store.json"
+    store_path.write_text(json.dumps(data), encoding="utf-8")
+
+    # Pinned via store_sha256, but Governance prose diverged ("Policy unchanged" vs "Policy revoked").
+    overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    overlay["store_sha256"] = hashlib.sha256(store_path.read_bytes()).hexdigest()
+    overlay_path = tmp_path / "governance_overlay.json"
+    overlay_path.write_text(json.dumps(overlay), encoding="utf-8")
+
+    out_warn = tmp_path / "gov_warn.docx"
+    assert docx_main(_docx_comm_args(store_path, overlay_path, out_warn)) == 0
+    warn_err = capsys.readouterr().err
+    assert "continuity[0] ('Governance')" in warn_err
+    assert "diverges from matching store record text" in warn_err
+    assert out_warn.is_file()
+
+    out_strict = tmp_path / "gov_strict.docx"
+    assert docx_main(_docx_comm_args(store_path, overlay_path, out_strict, "--strict")) == 2
+    assert not out_strict.exists()
+    capsys.readouterr()
+
+    # Partial row pinning without store_sha256 flags the unpinned continuity row.
+    partial = json.loads(MEMO.read_text(encoding="utf-8"))
+    partial["changes"][0]["source"] = f"record:{CAPITAL_MENTION}"
+    partial["continuity"][0]["current_text"] = "Policy revoked"
+    partial_path = tmp_path / "partial_overlay.json"
+    partial_path.write_text(json.dumps(partial), encoding="utf-8")
+
+    partial_out = tmp_path / "partial_strict.docx"
+    assert docx_main(_docx_comm_args(store_path, partial_path, partial_out, "--strict")) == 2
+    partial_err = capsys.readouterr().err
+    assert "unpinned" in partial_err
+    assert "continuity[0]" in partial_err
+    assert not partial_out.exists()
+
+    # Row omitting monetary figures warns when store records cite $36B, unless it matches
+    # a non-monetary record such as the publication entry.
+    omits_figure = json.loads(MEMO.read_text(encoding="utf-8"))
+    omits_figure["store_sha256"] = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    omits_figure["changes"][0]["current_text"] = "Capital position reviewed"
+    omits_path = tmp_path / "omits_figure.json"
+    omits_path.write_text(json.dumps(omits_figure), encoding="utf-8")
+    omits_out = tmp_path / "omits_figure.docx"
+    assert docx_main(_docx_comm_args(STORE, omits_path, omits_out)) == 0
+    assert "omits store monetary figures [$36B]" in capsys.readouterr().err
+
+    pub_match = json.loads(MEMO.read_text(encoding="utf-8"))
+    pub_match["store_sha256"] = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    pub_match["changes"][0]["current_text"] = "Quarterly letter published"
+    pub_match_path = tmp_path / "pub_match.json"
+    pub_match_path.write_text(json.dumps(pub_match), encoding="utf-8")
+    pub_match_out = tmp_path / "pub_match.docx"
+    assert docx_main(_docx_comm_args(STORE, pub_match_path, pub_match_out, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_docx_memo_rejects_strict_with_legacy_and_malformed_provenance(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    legacy_out = tmp_path / "legacy.docx"
+    assert (
+        docx_main(
+            [
+                "--store",
+                str(FIXTURES / "consultant_change_minimal.json"),
+                "--out",
+                str(legacy_out),
+                "--strict",
+            ]
+        )
+        == 2
+    )
+    assert "--strict" in capsys.readouterr().err
+    assert not legacy_out.exists()
+
+    data, paths = load_profile(STORE, PATHS)
+    render_store = adapt_store(data, paths)
+
+    bad_sha = json.loads(MEMO.read_text(encoding="utf-8"))
+    bad_sha["store_sha256"] = "sha256:   "
+    bad_sha_path = tmp_path / "bad_sha.json"
+    bad_sha_path.write_text(json.dumps(bad_sha), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="memo store_sha256"):
+        adapt_memo(data, bad_sha_path, store_sha256="a" * 64, render_store=render_store)
+
+    pinned_sha = json.loads(MEMO.read_text(encoding="utf-8"))
+    pinned_sha["store_sha256"] = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    pinned_sha_path = tmp_path / "pinned_sha.json"
+    pinned_sha_path.write_text(json.dumps(pinned_sha), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="no store digest was provided"):
+        adapt_memo(data, pinned_sha_path)
+
+    bad_ids = json.loads(MEMO.read_text(encoding="utf-8"))
+    bad_ids["changes"][0]["record_ids"] = "not-a-list"
+    bad_ids_path = tmp_path / "bad_ids.json"
+    bad_ids_path.write_text(json.dumps(bad_ids), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="must be an array"):
+        adapt_memo(data, bad_ids_path, render_store=render_store)
+
+    empty_prefix = json.loads(MEMO.read_text(encoding="utf-8"))
+    empty_prefix["changes"][0]["source"] = "record:   "
+    empty_prefix_path = tmp_path / "empty_prefix.json"
+    empty_prefix_path.write_text(json.dumps(empty_prefix), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="must name a record ID"):
+        adapt_memo(data, empty_prefix_path, render_store=render_store)
+
+    missing_store_arg = json.loads(MEMO.read_text(encoding="utf-8"))
+    missing_store_arg["changes"][0]["record_ids"] = [CAPITAL_MENTION]
+    missing_store_arg_path = tmp_path / "missing_store_arg.json"
+    missing_store_arg_path.write_text(json.dumps(missing_store_arg), encoding="utf-8")
+    with pytest.raises(CommunicationRenderError, match="no adapted store was provided"):
+        adapt_memo(data, missing_store_arg_path)
+
+
+def test_html_hub_renders_fund_themes_gaps_and_missing_periods(tmp_path: Path) -> None:
+    from html.parser import HTMLParser
+
+    class _HubParser(HTMLParser):
+        def __init__(self, source: str) -> None:
+            super().__init__(convert_charrefs=True)
+            self.table_headers: dict[str, list[str]] = {}
+            self.section_text: dict[str, list[str]] = {}
+            self._current_table: str | None = None
+            self._in_thead = False
+            self._in_th = False
+            self._th_buf: list[str] = []
+            self._active_ids: list[str] = []
+            self._tag_stack: list[tuple[str, str | None]] = []
+            self.feed(source)
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_map = dict(attrs)
+            elem_id = attr_map.get("id")
+            self._tag_stack.append((tag, elem_id))
+            if elem_id:
+                self._active_ids.append(elem_id)
+                self.section_text.setdefault(elem_id, [])
+            if tag == "table":
+                self._current_table = elem_id
+                if elem_id:
+                    self.table_headers.setdefault(elem_id, [])
+            elif tag == "thead":
+                self._in_thead = True
+            elif tag == "th" and self._in_thead:
+                self._in_th = True
+                self._th_buf = []
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag == "th" and self._in_th:
+                if self._current_table:
+                    self.table_headers[self._current_table].append("".join(self._th_buf).strip())
+                self._in_th = False
+                self._th_buf = []
+            elif tag == "thead":
+                self._in_thead = False
+            elif tag == "table":
+                self._current_table = None
+            while self._tag_stack:
+                popped_tag, elem_id = self._tag_stack.pop()
+                if elem_id and self._active_ids and self._active_ids[-1] == elem_id:
+                    self._active_ids.pop()
+                if popped_tag == tag:
+                    break
+
+        def handle_data(self, data: str) -> None:
+            if self._in_th:
+                self._th_buf.append(data)
+            if data.strip():
+                for elem_id in self._active_ids:
+                    self.section_text[elem_id].append(data.strip())
+
+    # Shape 1: fund.name (with HTML special chars, no manager), 2025Q2 missing from records,
+    # themes with desc/periods/extra key, gap with period/reason/severity.
+    shape1 = {
+        "fund": {"name": "Alpha Growth Fund <A&B>"},
+        "periods": [
+            {"id": "2025Q3", "sort": 3},
+            {"id": "2025Q1", "sort": 1},
+            {"id": "2025Q2", "sort": 2},
+        ],
+        "entries": [
+            {
+                "id": "entry-1",
+                "name": "Capital",
+                "first": "2025Q1",
+                "last": "2025Q3",
+                "thesis": "Assets of $36B",
+                "mentions": [
+                    {
+                        "q": "2025Q1",
+                        "entry_id": "entry-1",
+                        "text": "Q1 capital update",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 2,
+                            "quote": "Q1 update",
+                            "method": "parser",
+                        },
+                    },
+                    {
+                        "q": "2025Q3",
+                        "entry_id": "entry-1",
+                        "text": "Q3 capital update",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 5,
+                            "quote": "Q3 update",
+                            "method": "parser",
+                        },
+                    },
+                ],
+            }
+        ],
+        "themes": [
+            {
+                "id": "theme-1",
+                "name": "Capital Deployment",
+                "desc": "Steady pace across Q1 & Q3",
+                "periods": ["2025Q1", "2025Q3"],
+            },
+            {
+                "id": "theme-2",
+                "name": "Fee Alignment",
+                "desc": "Fee step-down discussed",
+                "periods": ["2025Q3"],
+                "owner": "Operations",
+            },
+        ],
+        "documents": [{"name": "doc-1", "date": "2025-01-01"}],
+        "gaps": [
+            {
+                "period": "2025Q2",
+                "reason": "Quarterly letter not received from manager",
+                "severity": "high",
+            }
+        ],
+    }
+    shape1_path = tmp_path / "shape1.json"
+    shape1_path.write_text(json.dumps(shape1), encoding="utf-8")
+    assert validate_store(shape1_path).valid
+
+    for view in ("list", "grid"):
+        out_path = tmp_path / f"shape1_{view}.html"
+        assert (
+            html_main(
+                [
+                    "--store",
+                    str(shape1_path),
+                    "--document-paths",
+                    str(PATHS),
+                    "--view",
+                    view,
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            == 0
+        )
+        raw_html = out_path.read_text(encoding="utf-8")
+        assert "<A&B>" not in raw_html
+        assert "&lt;A&amp;B&gt;" in raw_html
+        assert "<h1>Alpha Growth Fund &lt;A&amp;B&gt;</h1>" in raw_html
+        assert "http://" not in raw_html and "https://" not in raw_html
+
+        parsed = _HubParser(raw_html)
+        fund_text = " ".join(parsed.section_text["fund-info"])
+        assert "Alpha Growth Fund <A&B>" in fund_text
+        assert "Manager:" not in fund_text
+
+        themes_text = " ".join(parsed.section_text["themes-table"])
+        assert "Capital Deployment" in themes_text
+        assert "Steady pace across Q1 & Q3" in themes_text
+        assert "2025Q1, 2025Q3" in themes_text
+        assert "Fee Alignment" in themes_text
+        assert "Fee step-down discussed" in themes_text
+        assert "Operations" in themes_text
+
+        gaps_text = " ".join(parsed.section_text["gaps-table"])
+        assert "2025Q2" in gaps_text
+        assert "Quarterly letter not received from manager" in gaps_text
+        assert "high" in gaps_text
+
+        assert 'id="themes-section"' in raw_html
+        assert 'id="gaps-section"' in raw_html
+        if view == "list":
+            assert 'id="record-list"' in raw_html
+            assert 'id="section-grid"' not in raw_html
+        if view == "grid":
+            assert parsed.table_headers["section-grid"] == [
+                "Section",
+                "2025Q1",
+                "2025Q2",
+                "2025Q3",
+            ]
+
+    # Shape 2: fund.name with manager, custom --title, theme omitting desc,
+    # gaps using q/detail/note and arbitrary attributes (including a gap with no period).
+    shape2 = {
+        "fund": {"name": "Summit Credit Partners", "manager": "Summit Capital Management"},
+        "periods": [
+            {"id": "2025Q1", "sort": 1},
+            {"id": "2025Q2", "sort": 2},
+            {"id": "2025Q3", "sort": 3},
+        ],
+        "entries": [
+            {
+                "id": "entry-1",
+                "name": "Liquidity",
+                "first": "2025Q1",
+                "last": "2025Q3",
+                "mentions": [
+                    {
+                        "q": "2025Q1",
+                        "entry_id": "entry-1",
+                        "text": "Q1 liquidity adequate",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 1,
+                            "quote": "Adequate liquidity",
+                            "method": "parser",
+                        },
+                    },
+                    {
+                        "q": "2025Q3",
+                        "entry_id": "entry-1",
+                        "text": "Q3 liquidity increased",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 3,
+                            "quote": "Increased liquidity",
+                            "method": "parser",
+                        },
+                    },
+                ],
+            }
+        ],
+        "themes": [
+            {
+                "id": "theme-a",
+                "name": "Liquidity Buffer",
+                "periods": ["2025Q1"],
+            }
+        ],
+        "documents": [{"name": "doc-1", "date": "2025-01-01"}],
+        "gaps": [
+            {
+                "q": "2025Q2",
+                "detail": "Q2 letter delayed pending audit",
+                "note": "Follow up scheduled with IR",
+                "tags": ["audit", "ir"],
+            },
+            {
+                "category": "benchmark",
+                "note": "Peer index unavailable",
+            },
+        ],
+    }
+    shape2_path = tmp_path / "shape2.json"
+    shape2_path.write_text(json.dumps(shape2), encoding="utf-8")
+    assert validate_store(shape2_path).valid
+
+    for view in ("list", "grid"):
+        out_path = tmp_path / f"shape2_{view}.html"
+        assert (
+            html_main(
+                [
+                    "--store",
+                    str(shape2_path),
+                    "--document-paths",
+                    str(PATHS),
+                    "--title",
+                    "Custom Hub Title",
+                    "--view",
+                    view,
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            == 0
+        )
+        raw_html = out_path.read_text(encoding="utf-8")
+        assert "<h1>Custom Hub Title</h1>" in raw_html
+        parsed = _HubParser(raw_html)
+        fund_text = " ".join(parsed.section_text["fund-info"])
+        assert "Summit Credit Partners" in fund_text
+        assert "Summit Capital Management" in fund_text
+
+        themes_text = " ".join(parsed.section_text["themes-table"])
+        assert "Liquidity Buffer" in themes_text
+        assert "2025Q1" in themes_text
+
+        gaps_text = " ".join(parsed.section_text["gaps-table"])
+        assert "2025Q2" in gaps_text
+        assert "Q2 letter delayed pending audit" in gaps_text
+        assert "Follow up scheduled with IR" in gaps_text
+        assert "audit, ir" in gaps_text
+        assert "benchmark" in gaps_text
+        assert "Peer index unavailable" in gaps_text
+
+        if view == "grid":
+            assert parsed.table_headers["section-grid"] == [
+                "Section",
+                "2025Q1",
+                "2025Q2",
+                "2025Q3",
+            ]
+
+
+def test_adapt_store_metadata_variants_and_errors(tmp_path: Path) -> None:
+    paths = json.loads(PATHS.read_text(encoding="utf-8"))
+    base = json.loads(STORE.read_text(encoding="utf-8"))
+
+    # Empty fund dict, unsorted periods without sort key, themes with description/nulls, varied gaps.
+    variant = deepcopy(base)
+    variant["fund"] = {}
+    variant["periods"] = [{"id": "2025Q2"}, {"id": "2025Q1"}]
+    variant["themes"] = [
+        {
+            "id": None,
+            "name": None,
+            "desc": None,
+            "description": "Fallback description",
+            "custom": {"flag": True},
+        },
+        {
+            "id": "t2",
+            "name": "Named Theme",
+            "desc": "Primary desc",
+            "description": "Secondary desc",
+            "periods": ["2025Q1"],
+        },
+    ]
+    variant["gaps"] = [{"period": "2025Q2", "q": "2025Q2", "empty": "", "count": 2}]
+    adapted = adapt_store(variant, paths)
+    assert adapted.fund is None
+    assert adapted.periods == ("2025Q2", "2025Q1")
+    assert len(adapted.themes) == 2
+    assert adapted.themes[0].description == "Fallback description"
+    assert adapted.themes[0].extra == {"custom": {"flag": True}}
+    assert adapted.themes[1].description == "Primary desc"
+    assert adapted.themes[1].extra == {"description": "Secondary desc"}
+    assert adapted.gaps[0].period == "2025Q2"
+
+    # CLI falls back to default title when fund has no name.
+    no_fund_path = tmp_path / "no_fund.json"
+    no_fund_path.write_text(json.dumps(variant), encoding="utf-8")
+    out_html = tmp_path / "no_fund.html"
+    assert (
+        html_main(
+            ["--store", str(no_fund_path), "--document-paths", str(PATHS), "--out", str(out_html)]
+        )
+        == 0
+    )
+    assert "<h1>Evidence hub</h1>" in out_html.read_text(encoding="utf-8")
+
+    # Malformed metadata structures raise CommunicationRenderError.
+    bad_cases: list[tuple[str, object, str]] = [
+        ("fund", "not-a-dict", "fund must be an object"),
+        ("periods", "not-a-list", "periods must be an array"),
+        ("periods", ["not-an-object"], r"periods\[0\] must be an object"),
+        ("periods", [{"id": "2025Q1"}, {"id": "2025Q1"}], "duplicate period ID"),
+        ("themes", "not-a-list", "themes must be an array"),
+        ("themes", ["not-an-object"], r"themes\[0\] must be an object"),
+        ("themes", [{"periods": "2025Q1"}], r"themes\[0\]\.periods must be an array"),
+        ("gaps", "not-a-list", "gaps must be an array"),
+        ("gaps", ["not-an-object"], r"gaps\[0\] must be an object"),
+    ]
+    for field_name, bad_value, pattern in bad_cases:
+        broken = deepcopy(base)
+        broken[field_name] = bad_value
+        with pytest.raises(CommunicationRenderError, match=pattern):
+            adapt_store(broken, paths)
+
+
+def test_edited_mention_text_error_names_candidate_new_record_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrected_store = _corrected_63b_store(tmp_path)
+    adapted_corrected = adapt_profile(corrected_store, PATHS)
+    new_mention_id = next(
+        record.record_id
+        for record in adapted_corrected.records
+        if record.record_id.startswith("entry-1/mention/")
+    )
+    assert new_mention_id != CAPITAL_MENTION
+
+    # Editing mention text ($36B -> $63B) and rebuilding with the old manifest exits 2,
+    # preserves any existing --out file (even with --force), and names the stale source,
+    # candidate new mention record ID, and uncovered record IDs in stderr.
+    for existing_output in (False, True):
+        for force in (False, True):
+            output = tmp_path / f"edited_{existing_output}_{force}.pptx"
+            preserved = b"previous reviewed deck bytes"
+            if existing_output:
+                output.write_bytes(preserved)
+            args = [
+                "--store",
+                str(corrected_store),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(output),
+            ]
+            if force:
+                args.append("--force")
+            assert pptx_main(args) == 2
+            captured = capsys.readouterr()
+            assert captured.out == ""
+            assert "slide_id 'capital'" in captured.err
+            assert f"record:{CAPITAL_MENTION}" in captured.err
+            assert (
+                f"candidate record IDs: record:{new_mention_id}, "
+                "record:entry-1/thesis, record:entry-1/publication" in captured.err
+            )
+            assert (
+                f"uncovered record IDs: record:{new_mention_id}, "
+                "record:entry-1/thesis, record:entry-1/publication" in captured.err
+            )
+            if existing_output:
+                assert output.read_bytes() == preserved
+            else:
+                assert not output.exists()
+
+    # Multi-entry communication store: stale entry-2 mention prioritizes entry-2 uncovered
+    # candidates before covered entry-2 records and excludes entry-1 from candidates, while
+    # still reporting all uncovered record IDs.
+    multi_data = json.loads(STORE.read_text(encoding="utf-8"))
+    multi_data["entries"].append(
+        {
+            "id": "entry-2",
+            "name": "Liquidity",
+            "first": "2025Q1",
+            "last": "2025Q2",
+            "thesis": "Cash buffer of $5B",
+            "mentions": [
+                {
+                    "q": "2025Q2",
+                    "entry_id": "entry-2",
+                    "text": "Cash buffer increased to $5B",
+                    "src": {
+                        "stable_id": "doc-1",
+                        "page": 5,
+                        "quote": "Cash buffer of $5B",
+                        "method": "parser",
+                    },
+                }
+            ],
+        }
+    )
+    multi_store_path = tmp_path / "multi_entry.json"
+    multi_store_path.write_text(json.dumps(multi_data), encoding="utf-8")
+    multi_adapted = adapt_profile(multi_store_path, PATHS)
+    entry2_mention_id = next(
+        record.record_id
+        for record in multi_adapted.records
+        if record.record_id.startswith("entry-2/mention/")
+    )
+
+    multi_manifest_path = tmp_path / "multi_manifest.json"
+    multi_manifest_path.write_text(
+        json.dumps(
+            {
+                "slides": [
+                    {
+                        "slide_id": "liquidity-thesis",
+                        "title": "Liquidity Thesis",
+                        "layout": "Title and Content",
+                        "source": "record:entry-2/thesis",
+                    },
+                    {
+                        "slide_id": "liquidity-mention",
+                        "title": "Liquidity Mention",
+                        "layout": "Title and Content",
+                        "source": "record:entry-2/mention/0000000000000000",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    multi_out = tmp_path / "multi.pptx"
+    multi_out.write_bytes(b"existing multi deck")
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(multi_store_path),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(multi_manifest_path),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(multi_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    multi_err = capsys.readouterr().err
+    assert "slide_id 'liquidity-mention'" in multi_err
+    assert "record:entry-2/mention/0000000000000000" in multi_err
+    assert f"candidate record IDs: record:{entry2_mention_id}, record:entry-2/thesis; " in multi_err
+    assert (
+        f"uncovered record IDs: record:{CAPITAL_MENTION}, record:entry-1/thesis, "
+        f"record:entry-1/publication, record:{entry2_mention_id}" in multi_err
+    )
+    assert multi_out.read_bytes() == b"existing multi deck"
+
+    # Unknown entry prefix falls back to all uncovered/available record IDs (uncovered first).
+    unknown_prefix_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "liquidity-thesis",
+                    "title": "Liquidity Thesis",
+                    "layout": "Title and Content",
+                    "source": "record:entry-2/thesis",
+                },
+                {
+                    "slide_id": "missing-entry",
+                    "title": "Missing Entry",
+                    "layout": "Title and Content",
+                    "source": "record:entry-99/mention/0000000000000000",
+                },
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing-entry'") as unknown_exc_info:
+        build_deck(TEMPLATE, unknown_prefix_manifest, multi_adapted)
+    unknown_msg = str(unknown_exc_info.value)
+    assert "record:entry-99/mention/0000000000000000" in unknown_msg
+    assert (
+        f"candidate record IDs: record:{CAPITAL_MENTION}, record:entry-1/thesis, "
+        f"record:entry-1/publication, record:{entry2_mention_id}, record:entry-2/thesis; "
+        in unknown_msg
+    )
+    assert (
+        f"uncovered record IDs: record:{CAPITAL_MENTION}, record:entry-1/thesis, "
+        f"record:entry-1/publication, record:{entry2_mention_id}" in unknown_msg
+    )
+
+    # Nonexistent ID with no matching entry prefix on synthetic_store.json falls back to
+    # all uncovered/available record IDs (uncovered prioritized before covered).
+    from deliverable_render.store import Store
+
+    synthetic_store = Store.from_json(HERE / "fixtures" / "synthetic_store.json")
+    synthetic_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "gov",
+                    "title": "Governance",
+                    "layout": "Title and Content",
+                    "source": "record:gov-24",
+                },
+                {
+                    "slide_id": "missing",
+                    "title": "Missing",
+                    "layout": "Title and Content",
+                    "source": "record:nonexistent-id",
+                },
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing'") as exc_info:
+        build_deck(TEMPLATE, synthetic_manifest, synthetic_store)
+    synthetic_message = str(exc_info.value)
+    assert "record:nonexistent-id" in synthetic_message
+    assert "candidate record IDs: record:gov-25, record:risk-25, record:gov-24" in synthetic_message
+    assert "uncovered record IDs: record:gov-25, record:risk-25" in synthetic_message
+
+    # Also cover /thesis and /publication prefix extraction when missing.
+    pub_missing_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "missing-pub",
+                    "title": "Missing Publication",
+                    "layout": "Title and Content",
+                    "source": "record:entry-2/publication",
+                }
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing-pub'") as pub_exc_info:
+        build_deck(TEMPLATE, pub_missing_manifest, multi_adapted)
+    assert f"candidate record IDs: record:{entry2_mention_id}, record:entry-2/thesis; " in str(
+        pub_exc_info.value
+    )
+
+    no_thesis_data = deepcopy(multi_data)
+    no_thesis_data["entries"][1].pop("thesis", None)
+    no_thesis_store = adapt_store(no_thesis_data, json.loads(PATHS.read_text(encoding="utf-8")))
+    thesis_missing_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "missing-thesis",
+                    "title": "Missing Thesis",
+                    "layout": "Title and Content",
+                    "source": "record:entry-2/thesis",
+                }
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing-thesis'") as thesis_exc_info:
+        build_deck(TEMPLATE, thesis_missing_manifest, no_thesis_store)
+    assert f"candidate record IDs: record:{entry2_mention_id}; " in str(thesis_exc_info.value)

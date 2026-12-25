@@ -9,12 +9,39 @@ from scripts.check_deliberate_break import (
     _assertion_diff_lines,
     _fallback_marker,
     _fallback_named_test_line,
+    _parse_pytest_node_from_named_line,
     _parse_pytest_node_id_in_backticks,
     parse_deliberate_break_spec,
 )
 
 OLD = "assert validate_store(without_page).valid  # validator allows document-only citations"
 NEW = "assert not validate_store(without_page).valid"
+
+
+def test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag() -> None:
+    named = (
+        "- [x] Named test: `tests/store/test_communication_render_profile.py::"
+        "test_duplicate_store_option_rejected_without_overwriting_output` exits with "
+        "status `2` even with `--force`."
+    )
+    assert _parse_pytest_node_from_named_line(named) == (
+        "tests/store/test_communication_render_profile.py",
+        "test_duplicate_store_option_rejected_without_overwriting_output",
+    )
+
+
+def test_issue_242_acceptance_prose_parses_deliberate_break_fallback() -> None:
+    markdown = """
+#### Acceptance criteria
+- [x] Named test: `tests/store/test_communication_render_profile.py::test_duplicate_store_option_rejected_without_overwriting_output` asserts duplicate `--store` rejection even with `--force`.
+- [x] Deliberate-break and revert: restore default argparse store behavior for --store in `src/deliverable_render/cli/render_html.py:16`, verify the named test fails, and revert.
+"""
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.test_id.endswith(
+        "::test_duplicate_store_option_rejected_without_overwriting_output"
+    )
+    assert spec.break_file == "src/deliverable_render/cli/render_html.py"
 
 
 def test_assertion_replacement_is_reported_in_same_or_different_hunk() -> None:
