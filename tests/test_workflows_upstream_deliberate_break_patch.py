@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -24,6 +25,19 @@ _WF_MAIN_COMMIT_API = "https://api.github.com/repos/stranske/Workflows/commits/m
 _USER_AGENT = "deliverable-render-patch-check"
 _RATE_LIMIT_STATUS_CODES = frozenset({403, 429})
 _TRANSIENT_HTTP_MIN_STATUS = 500
+_GIT_NETWORK_ERROR_MARKERS = (
+    "unable to access",
+    "could not resolve host",
+    "failed to connect",
+    "connection reset",
+    "connection refused",
+    "timed out",
+    "returned error: 429",
+    "returned error: 500",
+    "returned error: 502",
+    "returned error: 503",
+    "returned error: 504",
+)
 
 
 def _request_headers(url: str) -> dict[str, str]:
@@ -59,7 +73,7 @@ def _urlopen_bytes(
                 time.sleep(backoff_seconds * (attempt + 1))
                 continue
             raise
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
             if attempt == max_attempts - 1:
                 pytest.skip(f"Workflows upstream fetch unavailable: {error}")
             time.sleep(backoff_seconds * (attempt + 1))
@@ -150,11 +164,7 @@ def test_workflows_pr6196_patch_applies_to_main_and_matches_local_script(tmp_pat
     assert template_patched == _LOCAL_SCRIPT.read_bytes()
 
 
-@pytest.mark.slow
-def test_workflows_pr6196_patch_passes_deliberate_break_pytest(tmp_path: Path) -> None:
-    """Task #253 step 1: patched Workflows main passes the upstream script test suite."""
-
-    clone_dir = tmp_path / "workflows"
+def _clone_workflows_main(clone_dir: Path) -> None:
     clone = subprocess.run(
         [
             "git",
@@ -168,7 +178,20 @@ def test_workflows_pr6196_patch_passes_deliberate_break_pytest(tmp_path: Path) -
         text=True,
         check=False,
     )
-    assert clone.returncode == 0, clone.stderr or clone.stdout
+    if clone.returncode != 0:
+        detail = (clone.stderr or clone.stdout).strip()
+        lowered = detail.lower()
+        if any(marker in lowered for marker in _GIT_NETWORK_ERROR_MARKERS):
+            pytest.skip(f"Workflows upstream clone unavailable: {detail}")
+        assert clone.returncode == 0, detail
+
+
+@pytest.mark.slow
+def test_workflows_pr6196_patch_passes_deliberate_break_pytest(tmp_path: Path) -> None:
+    """Task #253 step 1: patched Workflows main passes the upstream script test suite."""
+
+    clone_dir = tmp_path / "workflows"
+    _clone_workflows_main(clone_dir)
 
     apply = subprocess.run(
         ["git", "apply", str(_PATCH)],
@@ -372,3 +395,145 @@ def test_patch_applies_fails_when_upstream_hunk_context_drifts(
 
     with pytest.raises(AssertionError, match="patch does not apply"):
         test_workflows_pr6196_patch_applies_to_main_and_matches_local_script(tmp_path)
+
+
+def test_default_ci_marker_expression_deselects_live_network_tests() -> None:
+    """Gate's default marker filter must deselect both live-network Workflows tests."""
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-m",
+            "not quarantine and not slow",
+            "--no-cov",
+            str(Path(__file__).resolve()),
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    assert "test_workflows_pr6196_patch_applies_to_main_and_matches_local_script" not in output
+    assert "test_workflows_pr6196_patch_passes_deliberate_break_pytest" not in output
+    assert "test_patch_applies_test_is_marked_slow" in output
+
+
+def test_urlopen_bytes_retries_5xx_and_http_exception_before_skipping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transient HTTP 5xx and HTTPException responses retry and skip cleanly when exhausted."""
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    attempts = 0
+
+    def fail_503_once(_request: urllib.request.Request, timeout: int = 90) -> Any:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise urllib.error.HTTPError(
+                _WF_MAIN_COMMIT_API, 503, "Service Unavailable", Message(), None
+            )
+        return _FakeResponse(b"ok")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail_503_once)
+    assert _urlopen_bytes(_WF_MAIN_COMMIT_API, max_attempts=3, backoff_seconds=0.25) == b"ok"
+    assert attempts == 2
+    assert sleeps == [0.25]
+
+    sleeps.clear()
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda _req, timeout=90: (_ for _ in ()).throw(
+            urllib.error.HTTPError(_WF_MAIN_COMMIT_API, 502, "Bad Gateway", Message(), None)
+        ),
+    )
+    with pytest.raises(pytest.skip.Exception, match="HTTP 502"):
+        _urlopen_bytes(_WF_MAIN_COMMIT_API, max_attempts=2, backoff_seconds=0.25)
+    assert sleeps == [0.25]
+
+    sleeps.clear()
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda _req, timeout=90: (_ for _ in ()).throw(http.client.IncompleteRead(b"partial")),
+    )
+    with pytest.raises(pytest.skip.Exception, match="unavailable"):
+        _urlopen_bytes(_WF_MAIN_COMMIT_API, max_attempts=2, backoff_seconds=0.25)
+    assert sleeps == [0.25]
+
+
+def test_urlopen_bytes_reraises_non_rate_limit_4xx(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Non-rate-limit 4xx errors (such as 404) fail fast instead of silently skipping."""
+
+    attempts = 0
+
+    def fail_404(_request: urllib.request.Request, timeout: int = 90) -> Any:
+        nonlocal attempts
+        attempts += 1
+        raise urllib.error.HTTPError(_WF_MAIN_COMMIT_API, 404, "Not Found", Message(), None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail_404)
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        _urlopen_bytes(_WF_MAIN_COMMIT_API)
+    assert exc_info.value.code == 404
+    assert attempts == 1
+
+
+def test_patch_already_applied_detects_reverse_apply(tmp_path: Path) -> None:
+    """_patch_already_applied returns True when git apply --reverse --check succeeds."""
+
+    target = tmp_path / "sample.txt"
+    target.write_text("line1\nnew line\n", encoding="utf-8")
+    patch = tmp_path / "change.patch"
+    patch.write_text(
+        "--- a/sample.txt\n"
+        "+++ b/sample.txt\n"
+        "@@ -1,2 +1,2 @@\n"
+        " line1\n"
+        "-old line\n"
+        "+new line\n",
+        encoding="utf-8",
+    )
+    assert _patch_already_applied(tmp_path, patch, _LOCAL_SCRIPT) is True
+
+
+def test_clone_workflows_main_skips_on_network_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """git clone network failures skip cleanly, while non-network errors still fail."""
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["git", "clone"],
+            returncode=128,
+            stdout="",
+            stderr="fatal: unable to access 'https://github.com/stranske/Workflows.git/': "
+            "Could not resolve host: github.com",
+        ),
+    )
+    with pytest.raises(pytest.skip.Exception, match="clone unavailable"):
+        _clone_workflows_main(tmp_path / "workflows")
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["git", "clone"],
+            returncode=128,
+            stdout="",
+            stderr="fatal: destination path already exists and is not an empty directory.",
+        ),
+    )
+    with pytest.raises(AssertionError, match="destination path already exists"):
+        _clone_workflows_main(tmp_path / "workflows")
