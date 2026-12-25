@@ -1,21 +1,22 @@
-From 531b990c34dd3eed2bab85888f3407ef19cbfd51 Mon Sep 17 00:00:00 2001
+From 886d59266326310f24bfd21ce24365bfb66307bf Mon Sep 17 00:00:00 2001
 From: "github-actions[bot]" <github-actions[bot]@users.noreply.github.com>
-Date: Fri, 25 Dec 2026 13:08:56 +0000
+Date: Fri, 25 Dec 2026 13:18:40 +0000
 Subject: [PATCH] Merge Deliverable-Render deliberate-break helpers into
  check_deliberate_break.
 
-Land _fallback_named_test_line, tamper deliberate_test_name kwargs, and align
-consumer template exec with _PYTEST_NODE_IN_BACKTICKS_RE (DR#253 / #6196).
+Land _parse_pytest_node_from_named_line, _fallback_named_test_line, tamper
+deliberate_test_name kwargs, and align consumer template exec with
+_PYTEST_NODE_IN_BACKTICKS_RE (DR#253 / #6196).
 
 Co-authored-by: Grok Build <cursoragent@cursor.com>
 ---
- scripts/check_deliberate_break.py             | 206 +++++++++++++++-
+ scripts/check_deliberate_break.py             | 228 +++++++++++++++++-
  .../scripts/check_deliberate_break.py         | 228 +++++++++++++++++-
  tests/scripts/test_check_deliberate_break.py  |   6 +-
- 3 files changed, 412 insertions(+), 28 deletions(-)
+ 3 files changed, 435 insertions(+), 27 deletions(-)
 
 diff --git a/scripts/check_deliberate_break.py b/scripts/check_deliberate_break.py
-index 75728d33d..72388f98b 100644
+index ebcb9f7..72388f9 100644
 --- a/scripts/check_deliberate_break.py
 +++ b/scripts/check_deliberate_break.py
 @@ -4,6 +4,7 @@
@@ -26,7 +27,35 @@ index 75728d33d..72388f98b 100644
  import json
  import os
  import re
-@@ -201,11 +202,66 @@ def _extract_fallback_test_name(named_line: str) -> str | None:
+@@ -159,9 +160,27 @@ def _explicit_marker(section: str) -> DeliberateBreakSpec | None:
+     return None
+ 
+ 
++_PYTEST_NODE_IN_BACKTICKS_RE = re.compile(
++    r"`((?:[^`]*(?:test|tests)[^`]*/)?[^`]+\.py)::(test_[A-Za-z_][A-Za-z0-9_]*)`"
++)
++
++
++def _parse_pytest_node_from_named_line(named_line: str) -> tuple[str, str] | None:
++    """Return (test_file, test_name) when acceptance prose cites a full pytest node id."""
++
++    match = _PYTEST_NODE_IN_BACKTICKS_RE.search(named_line)
++    if not match:
++        return None
++    return match.group(1), match.group(2)
++
++
+ def _extract_fallback_test_name(named_line: str) -> str | None:
+     """Extract a pytest test name from acceptance-criteria prose."""
+ 
++    node = _parse_pytest_node_from_named_line(named_line)
++    if node:
++        return node[1]
++
+     quoted_with = re.search(r"\bwith\s+`([^`]+)`", named_line)
+     if quoted_with:
+         return quoted_with.group(1).strip()
+@@ -183,11 +202,66 @@ def _extract_fallback_test_name(named_line: str) -> str | None:
      return None
  
  
@@ -97,7 +126,7 @@ index 75728d33d..72388f98b 100644
      break_line = next(
          (
              line
-@@ -214,6 +270,7 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec |
+@@ -196,16 +270,27 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec |
          ),
          "",
      )
@@ -105,16 +134,14 @@ index 75728d33d..72388f98b 100644
      if not named_line or not break_line:
          return None
  
-@@ -222,12 +279,16 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec |
-     if node:
-         test_file, test_name = node
-     else:
--        test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
--        fallback_name = _extract_fallback_test_name(named_line)
--        if not test_file_match or fallback_name is None:
--            return None
--        test_file = test_file_match.group(1)
--        test_name = fallback_name
+-    test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
+-    test_name = _extract_fallback_test_name(named_line)
+     break_file = _infer_break_file(break_line, named_line, markdown)
+-    if not test_file_match or not test_name or not break_file:
++    node = _parse_pytest_node_from_named_line(named_line)
++    if node:
++        test_file, test_name = node
++    else:
 +        node_id = _parse_pytest_node_id_in_backticks(named_line)
 +        if node_id:
 +            test_file, test_name = node_id
@@ -125,10 +152,14 @@ index 75728d33d..72388f98b 100644
 +                return None
 +            test_file = test_file_match.group(1)
 +            test_name = fallback_name
-     if not break_file:
++    if not break_file:
          return None
+-
+-    test_file = test_file_match.group(1)
      test_id = f"{test_file}::{test_name}"
-@@ -267,6 +328,21 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
+     return DeliberateBreakSpec(test_id, test_file, break_file, _pytest_command(test_id))
+ 
+@@ -243,6 +328,21 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
      if break_paths:
          return break_paths[0]
  
@@ -150,7 +181,7 @@ index 75728d33d..72388f98b 100644
      ordered_paths: list[str] = []
      for text in (named_line, markdown):
          ordered_paths.extend(_candidate_paths(text))
-@@ -984,14 +1060,102 @@ def _assertion_diff_lines(diff_text: str) -> Iterator[str]:
+@@ -960,14 +1060,102 @@ def _assertion_diff_lines(diff_text: str) -> Iterator[str]:
              yield line[:240]
  
  
@@ -254,7 +285,7 @@ index 75728d33d..72388f98b 100644
      status = _git(["diff", "--name-status", f"{base}...{head}", "--", test_file], cwd)
      if any(line.split("\t", 1)[0] == "A" for line in status.stdout.splitlines()):
          return []
-@@ -999,7 +1163,15 @@ def _changed_assertions(
+@@ -975,7 +1163,15 @@ def _changed_assertions(
          ["diff", "--no-ext-diff", "--unified=0", f"{base}...{head}", "--", test_file],
          cwd,
      )
@@ -271,7 +302,7 @@ index 75728d33d..72388f98b 100644
  
  
  def _archive_ref(base: str, target: Path, cwd: Path) -> None:
-@@ -1051,7 +1223,15 @@ def verify_spec(
+@@ -1027,7 +1223,15 @@ def verify_spec(
  
      try:
          if enforce_tamper:
@@ -289,7 +320,7 @@ index 75728d33d..72388f98b 100644
                  return _json_result(
                      VERDICT_BROKEN,
 diff --git a/templates/consumer-repo/scripts/check_deliberate_break.py b/templates/consumer-repo/scripts/check_deliberate_break.py
-index ebcb9f7db..72388f98b 100644
+index ebcb9f7..72388f9 100644
 --- a/templates/consumer-repo/scripts/check_deliberate_break.py
 +++ b/templates/consumer-repo/scripts/check_deliberate_break.py
 @@ -4,6 +4,7 @@
@@ -593,7 +624,7 @@ index ebcb9f7db..72388f98b 100644
                  return _json_result(
                      VERDICT_BROKEN,
 diff --git a/tests/scripts/test_check_deliberate_break.py b/tests/scripts/test_check_deliberate_break.py
-index aed5a1528..6db8f9030 100644
+index aed5a15..6db8f90 100644
 --- a/tests/scripts/test_check_deliberate_break.py
 +++ b/tests/scripts/test_check_deliberate_break.py
 @@ -256,7 +256,7 @@ def _load_consumer_deliberate_break_helpers() -> dict[str, object]:
