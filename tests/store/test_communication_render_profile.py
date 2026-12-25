@@ -1681,3 +1681,357 @@ def test_docx_memo_rejects_strict_with_legacy_and_malformed_provenance(
     missing_store_arg_path.write_text(json.dumps(missing_store_arg), encoding="utf-8")
     with pytest.raises(CommunicationRenderError, match="no adapted store was provided"):
         adapt_memo(data, missing_store_arg_path)
+
+
+def test_html_hub_renders_fund_themes_gaps_and_missing_periods(tmp_path: Path) -> None:
+    from html.parser import HTMLParser
+
+    class _HubParser(HTMLParser):
+        def __init__(self, source: str) -> None:
+            super().__init__(convert_charrefs=True)
+            self.table_headers: dict[str, list[str]] = {}
+            self.section_text: dict[str, list[str]] = {}
+            self._current_table: str | None = None
+            self._in_thead = False
+            self._in_th = False
+            self._th_buf: list[str] = []
+            self._active_ids: list[str] = []
+            self._tag_stack: list[tuple[str, str | None]] = []
+            self.feed(source)
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_map = dict(attrs)
+            elem_id = attr_map.get("id")
+            self._tag_stack.append((tag, elem_id))
+            if elem_id:
+                self._active_ids.append(elem_id)
+                self.section_text.setdefault(elem_id, [])
+            if tag == "table":
+                self._current_table = elem_id
+                if elem_id:
+                    self.table_headers.setdefault(elem_id, [])
+            elif tag == "thead":
+                self._in_thead = True
+            elif tag == "th" and self._in_thead:
+                self._in_th = True
+                self._th_buf = []
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag == "th" and self._in_th:
+                if self._current_table:
+                    self.table_headers[self._current_table].append("".join(self._th_buf).strip())
+                self._in_th = False
+                self._th_buf = []
+            elif tag == "thead":
+                self._in_thead = False
+            elif tag == "table":
+                self._current_table = None
+            while self._tag_stack:
+                popped_tag, elem_id = self._tag_stack.pop()
+                if elem_id and self._active_ids and self._active_ids[-1] == elem_id:
+                    self._active_ids.pop()
+                if popped_tag == tag:
+                    break
+
+        def handle_data(self, data: str) -> None:
+            if self._in_th:
+                self._th_buf.append(data)
+            if data.strip():
+                for elem_id in self._active_ids:
+                    self.section_text[elem_id].append(data.strip())
+
+    # Shape 1: fund.name (with HTML special chars, no manager), 2025Q2 missing from records,
+    # themes with desc/periods/extra key, gap with period/reason/severity.
+    shape1 = {
+        "fund": {"name": "Alpha Growth Fund <A&B>"},
+        "periods": [
+            {"id": "2025Q3", "sort": 3},
+            {"id": "2025Q1", "sort": 1},
+            {"id": "2025Q2", "sort": 2},
+        ],
+        "entries": [
+            {
+                "id": "entry-1",
+                "name": "Capital",
+                "first": "2025Q1",
+                "last": "2025Q3",
+                "thesis": "Assets of $36B",
+                "mentions": [
+                    {
+                        "q": "2025Q1",
+                        "entry_id": "entry-1",
+                        "text": "Q1 capital update",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 2,
+                            "quote": "Q1 update",
+                            "method": "parser",
+                        },
+                    },
+                    {
+                        "q": "2025Q3",
+                        "entry_id": "entry-1",
+                        "text": "Q3 capital update",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 5,
+                            "quote": "Q3 update",
+                            "method": "parser",
+                        },
+                    },
+                ],
+            }
+        ],
+        "themes": [
+            {
+                "id": "theme-1",
+                "name": "Capital Deployment",
+                "desc": "Steady pace across Q1 & Q3",
+                "periods": ["2025Q1", "2025Q3"],
+            },
+            {
+                "id": "theme-2",
+                "name": "Fee Alignment",
+                "desc": "Fee step-down discussed",
+                "periods": ["2025Q3"],
+                "owner": "Operations",
+            },
+        ],
+        "documents": [{"name": "doc-1", "date": "2025-01-01"}],
+        "gaps": [
+            {
+                "period": "2025Q2",
+                "reason": "Quarterly letter not received from manager",
+                "severity": "high",
+            }
+        ],
+    }
+    shape1_path = tmp_path / "shape1.json"
+    shape1_path.write_text(json.dumps(shape1), encoding="utf-8")
+    assert validate_store(shape1_path).valid
+
+    for view in ("list", "grid"):
+        out_path = tmp_path / f"shape1_{view}.html"
+        assert (
+            html_main(
+                [
+                    "--store",
+                    str(shape1_path),
+                    "--document-paths",
+                    str(PATHS),
+                    "--view",
+                    view,
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            == 0
+        )
+        raw_html = out_path.read_text(encoding="utf-8")
+        assert "<A&B>" not in raw_html
+        assert "&lt;A&amp;B&gt;" in raw_html
+        assert "http://" not in raw_html and "https://" not in raw_html
+
+        parsed = _HubParser(raw_html)
+        fund_text = " ".join(parsed.section_text["fund-info"])
+        assert "Alpha Growth Fund <A&B>" in fund_text
+        assert "Manager:" not in fund_text
+
+        themes_text = " ".join(parsed.section_text["themes-table"])
+        assert "Capital Deployment" in themes_text
+        assert "Steady pace across Q1 & Q3" in themes_text
+        assert "2025Q1, 2025Q3" in themes_text
+        assert "Fee Alignment" in themes_text
+        assert "Fee step-down discussed" in themes_text
+        assert "Operations" in themes_text
+
+        gaps_text = " ".join(parsed.section_text["gaps-table"])
+        assert "2025Q2" in gaps_text
+        assert "Quarterly letter not received from manager" in gaps_text
+        assert "high" in gaps_text
+
+        if view == "grid":
+            assert parsed.table_headers["section-grid"] == [
+                "Section",
+                "2025Q1",
+                "2025Q2",
+                "2025Q3",
+            ]
+
+    # Shape 2: fund.name with manager, custom --title, theme omitting desc,
+    # gaps using q/detail/note and arbitrary attributes (including a gap with no period).
+    shape2 = {
+        "fund": {"name": "Summit Credit Partners", "manager": "Summit Capital Management"},
+        "periods": [
+            {"id": "2025Q1", "sort": 1},
+            {"id": "2025Q2", "sort": 2},
+            {"id": "2025Q3", "sort": 3},
+        ],
+        "entries": [
+            {
+                "id": "entry-1",
+                "name": "Liquidity",
+                "first": "2025Q1",
+                "last": "2025Q3",
+                "mentions": [
+                    {
+                        "q": "2025Q1",
+                        "entry_id": "entry-1",
+                        "text": "Q1 liquidity adequate",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 1,
+                            "quote": "Adequate liquidity",
+                            "method": "parser",
+                        },
+                    },
+                    {
+                        "q": "2025Q3",
+                        "entry_id": "entry-1",
+                        "text": "Q3 liquidity increased",
+                        "src": {
+                            "stable_id": "doc-1",
+                            "page": 3,
+                            "quote": "Increased liquidity",
+                            "method": "parser",
+                        },
+                    },
+                ],
+            }
+        ],
+        "themes": [
+            {
+                "id": "theme-a",
+                "name": "Liquidity Buffer",
+                "periods": ["2025Q1"],
+            }
+        ],
+        "documents": [{"name": "doc-1", "date": "2025-01-01"}],
+        "gaps": [
+            {
+                "q": "2025Q2",
+                "detail": "Q2 letter delayed pending audit",
+                "note": "Follow up scheduled with IR",
+                "tags": ["audit", "ir"],
+            },
+            {
+                "category": "benchmark",
+                "note": "Peer index unavailable",
+            },
+        ],
+    }
+    shape2_path = tmp_path / "shape2.json"
+    shape2_path.write_text(json.dumps(shape2), encoding="utf-8")
+    assert validate_store(shape2_path).valid
+
+    for view in ("list", "grid"):
+        out_path = tmp_path / f"shape2_{view}.html"
+        assert (
+            html_main(
+                [
+                    "--store",
+                    str(shape2_path),
+                    "--document-paths",
+                    str(PATHS),
+                    "--title",
+                    "Custom Hub Title",
+                    "--view",
+                    view,
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            == 0
+        )
+        raw_html = out_path.read_text(encoding="utf-8")
+        assert "<h1>Custom Hub Title</h1>" in raw_html
+        parsed = _HubParser(raw_html)
+        fund_text = " ".join(parsed.section_text["fund-info"])
+        assert "Summit Credit Partners" in fund_text
+        assert "Summit Capital Management" in fund_text
+
+        themes_text = " ".join(parsed.section_text["themes-table"])
+        assert "Liquidity Buffer" in themes_text
+        assert "2025Q1" in themes_text
+
+        gaps_text = " ".join(parsed.section_text["gaps-table"])
+        assert "2025Q2" in gaps_text
+        assert "Q2 letter delayed pending audit" in gaps_text
+        assert "Follow up scheduled with IR" in gaps_text
+        assert "audit, ir" in gaps_text
+        assert "benchmark" in gaps_text
+        assert "Peer index unavailable" in gaps_text
+
+        if view == "grid":
+            assert parsed.table_headers["section-grid"] == [
+                "Section",
+                "2025Q1",
+                "2025Q2",
+                "2025Q3",
+            ]
+
+
+def test_adapt_store_metadata_variants_and_errors(tmp_path: Path) -> None:
+    paths = json.loads(PATHS.read_text(encoding="utf-8"))
+    base = json.loads(STORE.read_text(encoding="utf-8"))
+
+    # Empty fund dict, unsorted periods without sort key, themes with description/nulls, varied gaps.
+    variant = deepcopy(base)
+    variant["fund"] = {}
+    variant["periods"] = [{"id": "2025Q2"}, {"id": "2025Q1"}]
+    variant["themes"] = [
+        {
+            "id": None,
+            "name": None,
+            "desc": None,
+            "description": "Fallback description",
+            "custom": {"flag": True},
+        },
+        {
+            "id": "t2",
+            "name": "Named Theme",
+            "desc": "Primary desc",
+            "description": "Secondary desc",
+            "periods": ["2025Q1"],
+        },
+    ]
+    variant["gaps"] = [{"period": "2025Q2", "q": "2025Q2", "empty": "", "count": 2}]
+    adapted = adapt_store(variant, paths)
+    assert adapted.fund is None
+    assert adapted.periods == ("2025Q2", "2025Q1")
+    assert len(adapted.themes) == 2
+    assert adapted.themes[0].description == "Fallback description"
+    assert adapted.themes[0].extra == {"custom": {"flag": True}}
+    assert adapted.themes[1].description == "Primary desc"
+    assert adapted.themes[1].extra == {"description": "Secondary desc"}
+    assert adapted.gaps[0].period == "2025Q2"
+
+    # CLI falls back to default title when fund has no name.
+    no_fund_path = tmp_path / "no_fund.json"
+    no_fund_path.write_text(json.dumps(variant), encoding="utf-8")
+    out_html = tmp_path / "no_fund.html"
+    assert (
+        html_main(
+            ["--store", str(no_fund_path), "--document-paths", str(PATHS), "--out", str(out_html)]
+        )
+        == 0
+    )
+    assert "<h1>Evidence hub</h1>" in out_html.read_text(encoding="utf-8")
+
+    # Malformed metadata structures raise CommunicationRenderError.
+    bad_cases: list[tuple[str, object, str]] = [
+        ("fund", "not-a-dict", "fund must be an object"),
+        ("periods", "not-a-list", "periods must be an array"),
+        ("periods", ["not-an-object"], r"periods\[0\] must be an object"),
+        ("periods", [{"id": "2025Q1"}, {"id": "2025Q1"}], "duplicate period ID"),
+        ("themes", "not-a-list", "themes must be an array"),
+        ("themes", ["not-an-object"], r"themes\[0\] must be an object"),
+        ("themes", [{"periods": "2025Q1"}], r"themes\[0\]\.periods must be an array"),
+        ("gaps", "not-a-list", "gaps must be an array"),
+        ("gaps", ["not-an-object"], r"gaps\[0\] must be an object"),
+    ]
+    for field_name, bad_value, pattern in bad_cases:
+        broken = deepcopy(base)
+        broken[field_name] = bad_value
+        with pytest.raises(CommunicationRenderError, match=pattern):
+            adapt_store(broken, paths)

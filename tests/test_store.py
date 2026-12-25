@@ -13,9 +13,12 @@ from deliverable_render.store import (
     SQLITE_SCHEMA,
     Document,
     EvidencePointer,
+    FundInfo,
+    Gap,
     Record,
     Store,
     StoreValidationError,
+    Theme,
     _items,
 )
 
@@ -237,3 +240,50 @@ def test_direct_lists_are_copied_before_indexing():
     assert store.documents == (Document("doc", "report.pdf"),)
     assert store.entity_index == {"E": (record,)}
     assert store.period_index == {"P": (record,)}
+
+
+def test_store_metadata_models_are_immutable_and_validated():
+    nested: dict[str, object] = {"tags": ["a", "b"], "meta": {"k": 1}}
+    theme = Theme(
+        name="Capital",
+        description="Allocation",
+        periods=("2025Q1",),
+        theme_id="t1",
+        extra=nested,
+    )
+    gap_input: dict[str, object] = {"q": "2025Q2", "detail": "Missing", "nested": ["x"]}
+    gap = Gap(gap_input)
+    nested["tags"] = []
+    gap_input["detail"] = "Mutated"
+
+    assert theme.extra == {"tags": ("a", "b"), "meta": {"k": 1}}
+    assert gap.period == "2025Q2"
+    assert gap.attributes["detail"] == "Missing"
+    assert Gap({"period": "2025Q3"}).period == "2025Q3"
+    assert Gap({"note": "No period"}).period is None
+
+    store = Store(
+        (),
+        (),
+        fund=FundInfo("Alpha Fund", "Alpha Manager"),
+        periods=("2025Q1", "2025Q2"),
+        themes=(theme,),
+        gaps=(gap,),
+    )
+    assert store.fund == FundInfo("Alpha Fund", "Alpha Manager")
+    assert store.periods == ("2025Q1", "2025Q2")
+    assert store.themes == (theme,)
+    assert store.gaps == (gap,)
+
+    with pytest.raises(StoreValidationError, match="fund"):
+        Store((), (), fund="bad")  # type: ignore[arg-type]
+    with pytest.raises(StoreValidationError, match="Duplicate period"):
+        Store((), (), periods=("2025Q1", "2025Q1"))
+    with pytest.raises(StoreValidationError, match="periods must be an iterable"):
+        Store((), (), periods="2025Q1")  # type: ignore[arg-type]
+    with pytest.raises(StoreValidationError, match="mapping with string keys"):
+        Gap({1: "bad"})  # type: ignore[dict-item]
+    with pytest.raises(StoreValidationError, match="object with string keys"):
+        Gap({"outer": {1: "bad"}})
+    with pytest.raises(StoreValidationError, match="fund.manager"):
+        FundInfo("Alpha", "   ")
