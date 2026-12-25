@@ -17,6 +17,26 @@ OLD = "assert validate_store(without_page).valid  # validator allows document-on
 NEW = "assert not validate_store(without_page).valid"
 
 
+def test_parse_pytest_node_helper_is_exported_from_synced_script() -> None:
+    """Consumer tests import this symbol; regression for predicted Workflows sync ImportError."""
+
+    import scripts.check_deliberate_break as mod
+
+    assert hasattr(mod, "_parse_pytest_node_from_named_line")
+    assert callable(mod._parse_pytest_node_from_named_line)
+
+
+def test_fallback_marker_returns_none_when_split_test_name_missing() -> None:
+    """Named test cites a file path but no resolvable test name."""
+
+    markdown = """
+#### Acceptance criteria
+- [x] Named test: `tests/foo/test_bar.py` passes.
+- [x] Deliberate-break: break `src/pkg/module.py`, revert, verify named test fails.
+"""
+    assert parse_deliberate_break_spec(markdown) is None
+
+
 def test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag() -> None:
     named = (
         "- [x] Named test: `tests/store/test_communication_render_profile.py::"
