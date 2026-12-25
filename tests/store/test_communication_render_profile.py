@@ -562,6 +562,168 @@ def test_duplicate_store_option_rejected_without_overwriting_output(
     assert "--memo-overlay" in memo_err
     assert "cannot be specified more than once" in memo_err
 
+    alternate_template = tmp_path / "template-alt.pptx"
+    shutil.copyfile(TEMPLATE, alternate_template)
+    template_dup_out = tmp_path / "template-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--template",
+                str(TEMPLATE),
+                "--template",
+                str(alternate_template),
+                "--out",
+                str(template_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not template_dup_out.exists()
+    template_err = capsys.readouterr().err
+    assert "--template" in template_err
+    assert "cannot be specified more than once" in template_err
+
+    alternate_prior = tmp_path / "prior-manifest.json"
+    shutil.copyfile(MANIFEST, alternate_prior)
+    prior_dup_out = tmp_path / "prior-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--prior-manifest",
+                str(MANIFEST),
+                "--prior-manifest",
+                str(alternate_prior),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(prior_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not prior_dup_out.exists()
+    prior_err = capsys.readouterr().err
+    assert "--prior-manifest" in prior_err
+    assert "cannot be specified more than once" in prior_err
+
+    kind_dup_out = tmp_path / "kind-dup.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--memo-overlay",
+                str(MEMO),
+                "--kind",
+                "change",
+                "--kind",
+                "continuity",
+                "--out",
+                str(kind_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not kind_dup_out.exists()
+    kind_err = capsys.readouterr().err
+    assert "--kind" in kind_err
+    assert "cannot be specified more than once" in kind_err
+
+    title_dup_out = tmp_path / "title-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--title",
+                "First title",
+                "--title",
+                "Second title",
+                "--out",
+                str(title_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not title_dup_out.exists()
+    title_err = capsys.readouterr().err
+    assert "--title" in title_err
+    assert "cannot be specified more than once" in title_err
+
+    view_dup_out = tmp_path / "view-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--view",
+                "list",
+                "--view",
+                "grid",
+                "--out",
+                str(view_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not view_dup_out.exists()
+    view_err = capsys.readouterr().err
+    assert "--view" in view_err
+    assert "cannot be specified more than once" in view_err
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    root_a.mkdir()
+    root_b.mkdir()
+    root_dup_out = tmp_path / "root-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--document-root",
+                str(root_a),
+                "--document-root",
+                str(root_b),
+                "--out",
+                str(root_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not root_dup_out.exists()
+    root_err = capsys.readouterr().err
+    assert "--document-root" in root_err
+    assert "cannot be specified more than once" in root_err
+
 
 def test_deliberate_break_duplicate_store_must_fail_then_restore(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
