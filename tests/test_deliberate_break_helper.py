@@ -108,3 +108,4 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
     assert spec.test_id == (
         "tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window"
     )
+    assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
