@@ -507,6 +507,52 @@ def test_duplicate_store_option_rejected_without_overwriting_output(
     assert "cannot be specified more than once" in paths_err
 
 
+def test_deliberate_break_duplicate_store_must_fail_then_restore(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Deliberate-break gate: overwriting --store must allow duplicate stores to render."""
+    from deliverable_render.cli._argparse import StoreOnce
+
+    second_store = tmp_path / "second-store.json"
+    shutil.copyfile(STORE, second_store)
+    broken_out = tmp_path / "broken-hub.html"
+    fixed_out = tmp_path / "fixed-hub.html"
+    shared_tail = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+    ]
+    broken_args = [*shared_tail, "--out", str(broken_out)]
+    fixed_args = [*shared_tail, "--out", str(fixed_out)]
+
+    def overwrite_only(
+        self,
+        parser,
+        namespace,
+        values,
+        option_string=None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+
+    original_call = StoreOnce.__call__
+    StoreOnce.__call__ = overwrite_only  # type: ignore[method-assign]
+    try:
+        assert html_main(broken_args) == 0
+        assert broken_out.exists()
+    finally:
+        StoreOnce.__call__ = original_call  # type: ignore[method-assign]
+
+    capsys.readouterr()
+    assert html_main(fixed_args) == 2
+    assert not fixed_out.exists()
+    err = capsys.readouterr().err
+    assert "--store" in err
+    assert "cannot be specified more than once" in err
+
+
 def test_missing_document_path_fails_before_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
