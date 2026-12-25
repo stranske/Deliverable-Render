@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -191,6 +191,57 @@ def _resolve_static_asset(template_dir: Path, asset_name: str) -> Path:
     return asset_path
 
 
+def _record_entry_prefix(record_id: str) -> str | None:
+    if "/mention/" in record_id:
+        prefix = record_id.rsplit("/mention/", 1)[0]
+        return prefix or None
+    for suffix in ("/thesis", "/publication"):
+        if record_id.endswith(suffix):
+            prefix = record_id.removesuffix(suffix)
+            return prefix or None
+    return None
+
+
+def _format_record_sources(record_ids: Sequence[str]) -> str:
+    if not record_ids:
+        return "(none)"
+    return ", ".join(f"record:{record_id}" for record_id in record_ids)
+
+
+def _format_missing_record_diagnostic(
+    slide: SlideSpec, manifest: DeckManifest, store: Store
+) -> str:
+    base = f"slide_id {slide.slide_id!r}: store query {slide.source!r} returned nothing"
+    if not store.records:
+        return f"{base}; candidate record IDs: (none); uncovered record IDs: (none)"
+
+    all_ids = tuple(record.record_id for record in store.records)
+    uncovered = uncovered_record_ids(manifest, store)
+    uncovered_set = frozenset(uncovered)
+
+    requested_id = slide.source.removeprefix("record:")
+    entry_prefix = _record_entry_prefix(requested_id)
+    same_prefix = (
+        tuple(record_id for record_id in all_ids if _record_entry_prefix(record_id) == entry_prefix)
+        if entry_prefix is not None
+        else ()
+    )
+
+    if same_prefix:
+        candidates = tuple(
+            record_id for record_id in same_prefix if record_id in uncovered_set
+        ) + tuple(record_id for record_id in same_prefix if record_id not in uncovered_set)
+    else:
+        candidates = uncovered + tuple(
+            record_id for record_id in all_ids if record_id not in uncovered_set
+        )
+
+    return (
+        f"{base}; candidate record IDs: {_format_record_sources(candidates)}; "
+        f"uncovered record IDs: {_format_record_sources(uncovered)}"
+    )
+
+
 def _query_store(store: Store, source: str, template_dir: Path) -> str | None:
     if source.startswith("record:"):
         record_id = source.removeprefix("record:")
@@ -286,6 +337,8 @@ def build_deck(
             if slide.allow_empty:
                 slides_missing_source += 1
                 content = ""
+            elif slide.source.startswith("record:"):
+                raise DeckBuildError(_format_missing_record_diagnostic(slide, manifest, store))
             else:
                 raise DeckBuildError(
                     f"slide_id {slide.slide_id!r}: store query {slide.source!r} returned nothing"

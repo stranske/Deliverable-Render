@@ -2041,3 +2041,192 @@ def test_adapt_store_metadata_variants_and_errors(tmp_path: Path) -> None:
         broken[field_name] = bad_value
         with pytest.raises(CommunicationRenderError, match=pattern):
             adapt_store(broken, paths)
+
+
+def test_edited_mention_text_error_names_candidate_new_record_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    corrected_store = _corrected_63b_store(tmp_path)
+    adapted_corrected = adapt_profile(corrected_store, PATHS)
+    new_mention_id = next(
+        record.record_id
+        for record in adapted_corrected.records
+        if record.record_id.startswith("entry-1/mention/")
+    )
+    assert new_mention_id != CAPITAL_MENTION
+
+    # Editing mention text ($36B -> $63B) and rebuilding with the old manifest exits 2,
+    # preserves any existing --out file (even with --force), and names the stale source,
+    # candidate new mention record ID, and uncovered record IDs in stderr.
+    for existing_output in (False, True):
+        for force in (False, True):
+            output = tmp_path / f"edited_{existing_output}_{force}.pptx"
+            preserved = b"previous reviewed deck bytes"
+            if existing_output:
+                output.write_bytes(preserved)
+            args = [
+                "--store",
+                str(corrected_store),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(output),
+            ]
+            if force:
+                args.append("--force")
+            assert pptx_main(args) == 2
+            captured = capsys.readouterr()
+            assert captured.out == ""
+            assert "slide_id 'capital'" in captured.err
+            assert f"record:{CAPITAL_MENTION}" in captured.err
+            assert (
+                f"candidate record IDs: record:{new_mention_id}, "
+                "record:entry-1/thesis, record:entry-1/publication" in captured.err
+            )
+            assert (
+                f"uncovered record IDs: record:{new_mention_id}, "
+                "record:entry-1/thesis, record:entry-1/publication" in captured.err
+            )
+            if existing_output:
+                assert output.read_bytes() == preserved
+            else:
+                assert not output.exists()
+
+    # Multi-entry communication store: stale entry-2 mention prioritizes entry-2 uncovered
+    # candidates before covered entry-2 records and excludes entry-1 from candidates, while
+    # still reporting all uncovered record IDs.
+    multi_data = json.loads(STORE.read_text(encoding="utf-8"))
+    multi_data["entries"].append(
+        {
+            "id": "entry-2",
+            "name": "Liquidity",
+            "first": "2025Q1",
+            "last": "2025Q2",
+            "thesis": "Cash buffer of $5B",
+            "mentions": [
+                {
+                    "q": "2025Q2",
+                    "entry_id": "entry-2",
+                    "text": "Cash buffer increased to $5B",
+                    "src": {
+                        "stable_id": "doc-1",
+                        "page": 5,
+                        "quote": "Cash buffer of $5B",
+                        "method": "parser",
+                    },
+                }
+            ],
+        }
+    )
+    multi_store_path = tmp_path / "multi_entry.json"
+    multi_store_path.write_text(json.dumps(multi_data), encoding="utf-8")
+    multi_adapted = adapt_profile(multi_store_path, PATHS)
+    entry2_mention_id = next(
+        record.record_id
+        for record in multi_adapted.records
+        if record.record_id.startswith("entry-2/mention/")
+    )
+
+    multi_manifest_path = tmp_path / "multi_manifest.json"
+    multi_manifest_path.write_text(
+        json.dumps(
+            {
+                "slides": [
+                    {
+                        "slide_id": "liquidity-thesis",
+                        "title": "Liquidity Thesis",
+                        "layout": "Title and Content",
+                        "source": "record:entry-2/thesis",
+                    },
+                    {
+                        "slide_id": "liquidity-mention",
+                        "title": "Liquidity Mention",
+                        "layout": "Title and Content",
+                        "source": "record:entry-2/mention/0000000000000000",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    multi_out = tmp_path / "multi.pptx"
+    multi_out.write_bytes(b"existing multi deck")
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(multi_store_path),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(multi_manifest_path),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(multi_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    multi_err = capsys.readouterr().err
+    assert "slide_id 'liquidity-mention'" in multi_err
+    assert "record:entry-2/mention/0000000000000000" in multi_err
+    assert f"candidate record IDs: record:{entry2_mention_id}, record:entry-2/thesis; " in multi_err
+    assert f"record:{CAPITAL_MENTION}" in multi_err
+    assert "record:entry-1/thesis" in multi_err
+    assert "record:entry-1/publication" in multi_err
+    assert multi_out.read_bytes() == b"existing multi deck"
+
+    # Nonexistent ID with no matching entry prefix on synthetic_store.json falls back to
+    # all uncovered/available record IDs (uncovered prioritized before covered).
+    from deliverable_render.store import Store
+
+    synthetic_store = Store.from_json(HERE / "fixtures" / "synthetic_store.json")
+    synthetic_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "gov",
+                    "title": "Governance",
+                    "layout": "Title and Content",
+                    "source": "record:gov-24",
+                },
+                {
+                    "slide_id": "missing",
+                    "title": "Missing",
+                    "layout": "Title and Content",
+                    "source": "record:nonexistent-id",
+                },
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing'") as exc_info:
+        build_deck(TEMPLATE, synthetic_manifest, synthetic_store)
+    synthetic_message = str(exc_info.value)
+    assert "record:nonexistent-id" in synthetic_message
+    assert "candidate record IDs: record:gov-25, record:risk-25, record:gov-24" in synthetic_message
+    assert "uncovered record IDs: record:gov-25, record:risk-25" in synthetic_message
+
+    # Also cover /thesis and /publication prefix extraction when missing.
+    thesis_missing_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "missing-pub",
+                    "title": "Missing Publication",
+                    "layout": "Title and Content",
+                    "source": "record:entry-2/publication",
+                }
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'missing-pub'") as pub_exc_info:
+        build_deck(TEMPLATE, thesis_missing_manifest, multi_adapted)
+    assert f"candidate record IDs: record:{entry2_mention_id}, record:entry-2/thesis; " in str(
+        pub_exc_info.value
+    )

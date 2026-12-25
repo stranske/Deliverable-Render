@@ -128,8 +128,35 @@ def test_empty_store_query_fails_unless_allow_empty() -> None:
         }
     )
 
-    with pytest.raises(DeckBuildError, match="slide_id 'appendix'"):
+    with pytest.raises(DeckBuildError, match="slide_id 'appendix'") as exc_info:
         build_deck(TEMPLATE, manifest, STORE, template_dir=FIXTURES)
+    message = str(exc_info.value)
+    assert "'record:does-not-exist'" in message
+    assert "candidate record IDs: record:gov-24, record:gov-25, record:risk-25" in message
+    assert "uncovered record IDs: record:gov-24, record:gov-25, record:risk-25" in message
+
+    with pytest.raises(DeckBuildError, match="slide_id 'appendix'") as empty_exc_info:
+        build_deck(TEMPLATE, manifest, Store((), ()), template_dir=FIXTURES)
+    empty_message = str(empty_exc_info.value)
+    assert "candidate record IDs: (none)" in empty_message
+    assert "uncovered record IDs: (none)" in empty_message
+
+    missing_static = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "appendix",
+                    "title": "Appendix",
+                    "layout": "Title and Content",
+                    "source": "static:does-not-exist.txt",
+                }
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'appendix'") as static_exc_info:
+        build_deck(TEMPLATE, missing_static, STORE, template_dir=FIXTURES)
+    assert "store query 'static:does-not-exist.txt' returned nothing" in str(static_exc_info.value)
+    assert "candidate record IDs" not in str(static_exc_info.value)
 
     allowed = _load_manifest("manifest_allow_empty.json")
     _, summary = build_deck(TEMPLATE, allowed, STORE, template_dir=FIXTURES)
