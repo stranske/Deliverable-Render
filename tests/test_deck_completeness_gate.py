@@ -16,7 +16,7 @@ from deliverable_render.pptx.manifest import (
     build_deck,
     enforce_completeness,
 )
-from deliverable_render.store import Store
+from deliverable_render.store import Record, Store
 
 FIXTURES = Path(__file__).parent / "fixtures" / "deck"
 TEMPLATE = FIXTURES / "synthetic_template.pptx"
@@ -198,6 +198,88 @@ def test_empty_store_query_fails_unless_allow_empty() -> None:
     _, summary = build_deck(TEMPLATE, allowed, STORE, template_dir=FIXTURES)
     assert summary.slides_missing_source == 1
     assert summary.slides_built == 1
+
+
+def test_missing_record_diagnostic_prefix_boundaries_and_nested_mention_ids() -> None:
+    store = Store(
+        (
+            Record("org/mention/alpha/thesis", "org/mention/alpha", "2025Q1", "Alpha", "Thesis"),
+            Record(
+                "org/mention/alpha/mention/new1",
+                "org/mention/alpha",
+                "2025Q1",
+                "Alpha",
+                "Updated mention",
+            ),
+            Record("org/thesis", "org", "2025Q1", "Org", "Parent org thesis"),
+            Record("entry-1/mention/new1", "entry-1", "2025Q1", "Entry 1", "Entry 1 mention"),
+            Record("entry-10/mention/other", "entry-10", "2025Q1", "Entry 10", "Entry 10 mention"),
+        ),
+        (),
+    )
+
+    nested_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "alpha-thesis",
+                    "title": "Alpha Thesis",
+                    "layout": "Title and Content",
+                    "source": "record:org/mention/alpha/thesis",
+                },
+                {
+                    "slide_id": "alpha-pub",
+                    "title": "Alpha Publication",
+                    "layout": "Title and Content",
+                    "source": "record:org/mention/alpha/publication",
+                },
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'alpha-pub'") as nested_exc:
+        build_deck(TEMPLATE, nested_manifest, store)
+    assert (
+        "candidate record IDs: record:org/mention/alpha/mention/new1, "
+        "record:org/mention/alpha/thesis; " in str(nested_exc.value)
+    )
+
+    boundary_manifest = DeckManifest.from_mapping(
+        {
+            "slides": [
+                {
+                    "slide_id": "entry-1-stale",
+                    "title": "Entry 1",
+                    "layout": "Title and Content",
+                    "source": "record:entry-1/mention/old1",
+                }
+            ]
+        }
+    )
+    with pytest.raises(DeckBuildError, match="slide_id 'entry-1-stale'") as boundary_exc:
+        build_deck(TEMPLATE, boundary_manifest, store)
+    assert "candidate record IDs: record:entry-1/mention/new1; " in str(boundary_exc.value)
+
+    for empty_prefix_source in ("record:/thesis", "record:/mention/abc"):
+        empty_prefix_manifest = DeckManifest.from_mapping(
+            {
+                "slides": [
+                    {
+                        "slide_id": "empty-prefix",
+                        "title": "Empty Prefix",
+                        "layout": "Title and Content",
+                        "source": empty_prefix_source,
+                    }
+                ]
+            }
+        )
+        with pytest.raises(DeckBuildError, match="slide_id 'empty-prefix'") as empty_prefix_exc:
+            build_deck(TEMPLATE, empty_prefix_manifest, store)
+        assert (
+            "candidate record IDs: record:org/mention/alpha/thesis, "
+            "record:org/mention/alpha/mention/new1, record:org/thesis, "
+            "record:entry-1/mention/new1, record:entry-10/mention/other; "
+            in str(empty_prefix_exc.value)
+        )
 
 
 def test_produced_file_is_valid_presentation_without_office() -> None:
