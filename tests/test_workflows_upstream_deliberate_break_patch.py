@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -57,3 +58,52 @@ def test_workflows_pr6196_patch_applies_to_main_and_matches_local_script(tmp_pat
 
     patched = (tmp_path / "scripts" / "check_deliberate_break.py").read_bytes()
     assert patched == _LOCAL_SCRIPT.read_bytes()
+
+
+@pytest.mark.slow
+def test_workflows_pr6196_patch_passes_deliberate_break_pytest(tmp_path: Path) -> None:
+    """Task #253 step 1: patched Workflows main passes the upstream script test suite."""
+
+    clone_dir = tmp_path / "workflows"
+    clone = subprocess.run(
+        [
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "https://github.com/stranske/Workflows.git",
+            str(clone_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert clone.returncode == 0, clone.stderr or clone.stdout
+
+    apply = subprocess.run(
+        ["git", "apply", str(_PATCH)],
+        cwd=clone_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert apply.returncode == 0, apply.stderr or apply.stdout
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/scripts/test_check_deliberate_break.py",
+            "tests/scripts/test_check_deliberate_break_fallback_target_selection.py",
+            "-m",
+            "not slow",
+            "--no-cov",
+            "-q",
+        ],
+        cwd=clone_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
