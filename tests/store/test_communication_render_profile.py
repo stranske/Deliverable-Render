@@ -1830,6 +1830,7 @@ def test_html_hub_renders_fund_themes_gaps_and_missing_periods(tmp_path: Path) -
         raw_html = out_path.read_text(encoding="utf-8")
         assert "<A&B>" not in raw_html
         assert "&lt;A&amp;B&gt;" in raw_html
+        assert "<h1>Alpha Growth Fund &lt;A&amp;B&gt;</h1>" in raw_html
         assert "http://" not in raw_html and "https://" not in raw_html
 
         parsed = _HubParser(raw_html)
