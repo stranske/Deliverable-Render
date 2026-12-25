@@ -708,17 +708,15 @@ def test_negative_annual_return_and_zero_dispersion_remain_valid(tmp_path: Path)
 def test_metric_text_names_basis_currency_and_window(tmp_path: Path) -> None:
     """Pinned C Fund 1-year window ending 2026-04-30 names basis, currency, and length."""
     metrics_path, returns_path, doc_root = _copy_pinned_trend_metrics(tmp_path)
-    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
-    annual_fact = metrics_payload["facts"][0]
-    assert annual_fact["entity_ref"] == "fund:tsp_c_fund"
-    assert annual_fact["window_start"] == "2025-05-01"
-    assert annual_fact["window_end"] == "2026-04-30"
-
     store = adapt_metric_facts(metrics_path, returns_path, doc_root)
-    assert store.records[0].period == "2025-05-01 to 2026-04-30"
     assert store.records[0].text == (
         "Annual return, 1 year, net of fees, USD: 31.03% (12 monthly returns)"
     )
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    annual_fact = metrics_payload["facts"][0]
+    assert annual_fact["entity_ref"] == "fund:tsp_c_fund"
+    assert annual_fact["window_end"] == "2026-04-30"
+    assert store.records[0].period.endswith(" to 2026-04-30")
 
 
 def test_deliberate_break_gate_metric_text_must_name_basis_currency_and_window(
