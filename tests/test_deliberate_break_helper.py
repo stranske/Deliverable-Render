@@ -29,6 +29,30 @@ def test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag() -
     )
 
 
+def test_deliberate_break_helper_collects_without_import_error() -> None:
+    """Regression: module imports must succeed during pytest collection (no ImportError)."""
+
+    repo_root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "tests/test_deliberate_break_helper.py",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    combined = proc.stdout + proc.stderr
+    assert proc.returncode == 0, combined
+    assert "ImportError" not in combined
+    assert "_parse_pytest_node_from_named_line" in combined or "test_named_test_line" in combined
+
+
 def test_check_deliberate_break_script_is_mypy_clean() -> None:
     """Regression: _fallback_marker else-branch must not assign str | None to a str binding."""
 
