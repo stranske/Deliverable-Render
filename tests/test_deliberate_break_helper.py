@@ -8,6 +8,8 @@ from scripts import check_deliberate_break
 from scripts.check_deliberate_break import (
     _assertion_diff_lines,
     _fallback_marker,
+    _fallback_named_test_line,
+    _parse_pytest_node_id_in_backticks,
     parse_deliberate_break_spec,
 )
 
@@ -74,6 +76,31 @@ def test_unmatched_pr_metadata_has_no_assertion_exception(
         "<!-- meta:issue:999 -->",
     )
     assert removed == [f"-{OLD}"]
+
+
+def test_parse_pytest_node_id_in_backticks_extracts_file_and_function() -> None:
+    line = (
+        "Named test: "
+        "`tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`."
+    )
+    assert _parse_pytest_node_id_in_backticks(line) == (
+        "tests/store/test_metric_facts.py",
+        "test_metric_text_names_basis_currency_and_window",
+    )
+
+
+def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
+    section = """\
+- Named test: `tests/store/test_join_trend_metrics_real_documents.py::test_real_document_metrics_link_every_return_page` passes.
+- Named test: a new `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`.
+"""
+    break_line = (
+        "Deliberate-break → revert: drop `return_basis` from the text. "
+        "Confirm `test_metric_text_names_basis_currency_and_window` fails, then revert."
+    )
+    picked = _fallback_named_test_line(section, break_line)
+    assert "test_metric_text_names_basis_currency_and_window" in picked
+    assert "test_real_document_metrics_link_every_return_page" not in picked
 
 
 def test_fallback_marker_links_deliberate_break_to_confirm_named_test() -> None:

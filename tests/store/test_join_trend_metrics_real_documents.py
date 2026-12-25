@@ -668,22 +668,38 @@ def test_committed_upstream_files_match_pins(tmp_path: Path) -> None:
             "ontology_key": "perf.annual_return",
             "value": 0.3102503393651732,
             "unit": "ratio_per_year",
+            "return_basis": "net",
+            "currency": "USD",
+            "window_start": "2025-05-01",
+            "window_end": "2026-04-30",
         },
         {
             "ontology_key": "perf.annual_volatility",
             "value": 0.13414272927811563,
             "unit": "ratio_per_year",
+            "return_basis": "net",
+            "currency": "USD",
+            "window_start": "2025-05-01",
+            "window_end": "2026-04-30",
         },
         {
             "ontology_key": "perf.max_drawdown",
             "value": 0.05702152000000005,
             "unit": "ratio",
+            "return_basis": "net",
+            "currency": "USD",
+            "window_start": "2025-05-01",
+            "window_end": "2026-04-30",
         },
     ]
     for fact, expected in zip(metric_facts, pinned_metric_fields, strict=True):
         assert fact["ontology_key"] == expected["ontology_key"]
         assert fact["value"] == expected["value"]
         assert fact["unit"] == expected["unit"]
+        assert fact["return_basis"] == expected["return_basis"]
+        assert fact["currency"] == expected["currency"]
+        assert fact["window_start"] == expected["window_start"]
+        assert fact["window_end"] == expected["window_end"]
         if expected["ontology_key"] != "perf.annual_return":
             assert fact["value"] >= 0
 
