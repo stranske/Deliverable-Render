@@ -32,6 +32,19 @@ def test_parse_cli_args_prints_duplicate_message_to_stderr(capsys) -> None:
     assert "cannot be specified more than once" in err
 
 
+def test_deliberate_break_argparse_store_silently_overwrites_duplicate_flags() -> None:
+    """Deliberate-break baseline: default store action keeps only the last --store value."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--store", type=Path)
+    args = parser.parse_args(["--store", "first.json", "--store", "second.json"])
+    assert args.store == Path("second.json")
+
+
+def test_configure_parser_disables_exit_on_error() -> None:
+    parser = configure_parser(argparse.ArgumentParser())
+    assert parser.exit_on_error is False
+
+
 def test_parse_cli_args_rejects_before_namespace_populated() -> None:
     parser = configure_parser(argparse.ArgumentParser())
     parser.add_argument("--store", type=Path, action=StoreOnce)
