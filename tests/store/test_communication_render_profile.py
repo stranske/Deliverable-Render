@@ -506,6 +506,62 @@ def test_duplicate_store_option_rejected_without_overwriting_output(
     assert "--document-paths" in paths_err
     assert "cannot be specified more than once" in paths_err
 
+    alternate_manifest = tmp_path / "manifest-alt.json"
+    shutil.copyfile(MANIFEST, alternate_manifest)
+    manifest_dup_out = tmp_path / "manifest-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--manifest",
+                str(alternate_manifest),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(manifest_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not manifest_dup_out.exists()
+    manifest_err = capsys.readouterr().err
+    assert "--manifest" in manifest_err
+    assert "cannot be specified more than once" in manifest_err
+
+    alternate_memo = tmp_path / "memo-alt.json"
+    shutil.copyfile(MEMO, alternate_memo)
+    memo_dup_out = tmp_path / "memo-dup.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--memo-overlay",
+                str(MEMO),
+                "--memo-overlay",
+                str(alternate_memo),
+                "--out",
+                str(memo_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not memo_dup_out.exists()
+    memo_err = capsys.readouterr().err
+    assert "--memo-overlay" in memo_err
+    assert "cannot be specified more than once" in memo_err
+
 
 def test_deliberate_break_duplicate_store_must_fail_then_restore(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
