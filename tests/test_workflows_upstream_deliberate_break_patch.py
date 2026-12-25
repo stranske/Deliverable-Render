@@ -59,6 +59,11 @@ def test_workflows_pr6196_patch_applies_to_main_and_matches_local_script(tmp_pat
     patched = (tmp_path / "scripts" / "check_deliberate_break.py").read_bytes()
     assert patched == _LOCAL_SCRIPT.read_bytes()
 
+    template_patched = (
+        tmp_path / "templates" / "consumer-repo" / "scripts" / "check_deliberate_break.py"
+    ).read_bytes()
+    assert template_patched == _LOCAL_SCRIPT.read_bytes()
+
 
 @pytest.mark.slow
 def test_workflows_pr6196_patch_passes_deliberate_break_pytest(tmp_path: Path) -> None:
