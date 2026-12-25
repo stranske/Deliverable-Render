@@ -58,6 +58,10 @@ where = ["src"]
 testpaths = ["tests"]
 addopts = "-v --cov=src --cov-report=term-missing --cov-report=xml"
 pythonpath = ["src"]
+markers = [
+    "slow: network or full Workflows clone (excluded by default in Gate)",
+    "quarantine: temporarily unstable tests excluded from default CI",
+]
 
 [tool.coverage.run]
 source = ["src"]

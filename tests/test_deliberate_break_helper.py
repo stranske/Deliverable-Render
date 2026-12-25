@@ -301,6 +301,27 @@ def test_unmatched_pr_metadata_has_no_assertion_exception(
     assert removed == [f"-{OLD}"]
 
 
+def test_workflows_consumer_helper_exec_loader_matches_module() -> None:
+    """Regression for Workflows _load_consumer_deliberate_break_helpers (agents/cursor-253 step 2)."""
+
+    import re
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "check_deliberate_break.py"
+    consumer_source = script_path.read_text(encoding="utf-8")
+    namespace: dict[str, object] = {"re": re}
+    extract_start = consumer_source.index("_PYTEST_NODE_IN_BACKTICKS_RE = re.compile")
+    extract_end = consumer_source.index("\ndef _fallback_marker", extract_start)
+    exec(consumer_source[extract_start:extract_end], namespace, namespace)
+    extract = namespace["_extract_fallback_test_name"]
+    samples = (
+        "Named test: `tests/test_app.py` with test_widget.",
+        "Named test: `tests/test_app.py::test_widget`.",
+        "Named test: run `tests/test_app.py` with test_widget-extra.",
+    )
+    for sample in samples:
+        assert extract(sample) == check_deliberate_break._extract_fallback_test_name(sample)
+
+
 def test_parse_pytest_node_id_in_backticks_extracts_file_and_function() -> None:
     line = (
         "Named test: "
