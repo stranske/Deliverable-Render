@@ -119,10 +119,83 @@ class Record:
         object.__setattr__(self, "evidence", _items(self.evidence, "evidence", EvidencePointer))
 
 
+_EMPTY_MAPPING: Mapping[str, object] = MappingProxyType({})
+
+
+def _strings(value: object, field: str) -> tuple[str, ...]:
+    if not isinstance(value, Iterable) or isinstance(value, (str, bytes, Mapping)):
+        raise StoreValidationError(f"{field} must be an iterable of strings")
+    return tuple(_string(item, field) for item in value)
+
+
+def _freeze(value: object) -> object:
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise StoreValidationError("Expected an object with string keys")
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
+def _frozen_mapping(value: object, field: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping) or any(not isinstance(key, str) for key in value):
+        raise StoreValidationError(f"{field} must be a mapping with string keys")
+    return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+
+
+@dataclass(frozen=True)
+class FundInfo:
+    name: str
+    manager: str | None = None
+
+    def __post_init__(self) -> None:
+        _string(self.name, "fund.name")
+        if self.manager is not None:
+            _string(self.manager, "fund.manager")
+
+
+@dataclass(frozen=True)
+class Theme:
+    name: str = ""
+    description: str = ""
+    periods: tuple[str, ...] = ()
+    theme_id: str | None = None
+    extra: Mapping[str, object] = _EMPTY_MAPPING
+
+    def __post_init__(self) -> None:
+        _string(self.name, "theme.name", allow_empty=True)
+        _string(self.description, "theme.description", allow_empty=True)
+        object.__setattr__(self, "periods", _strings(self.periods, "theme.periods"))
+        if self.theme_id is not None:
+            _string(self.theme_id, "theme.theme_id")
+        object.__setattr__(self, "extra", _frozen_mapping(self.extra, "theme.extra"))
+
+
+@dataclass(frozen=True)
+class Gap:
+    attributes: Mapping[str, object] = _EMPTY_MAPPING
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "attributes", _frozen_mapping(self.attributes, "gap.attributes"))
+
+    @property
+    def period(self) -> str | None:
+        for key in ("period", "q"):
+            value = self.attributes.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        return None
+
+
 @dataclass(frozen=True)
 class Store:
     records: tuple[Record, ...]
     documents: tuple[Document, ...]
+    fund: FundInfo | None = None
+    periods: tuple[str, ...] = ()
+    themes: tuple[Theme, ...] = ()
+    gaps: tuple[Gap, ...] = ()
 
     def __post_init__(self) -> None:
         for field, cls, key in (
@@ -134,6 +207,14 @@ class Store:
             ids = [getattr(value, key) for value in values]
             if len(ids) != len(set(ids)):
                 raise StoreValidationError(f"Duplicate {key} in {field}")
+        if self.fund is not None and not isinstance(self.fund, FundInfo):
+            raise StoreValidationError("fund must be a FundInfo object or None")
+        periods = _strings(self.periods, "periods")
+        if len(periods) != len(set(periods)):
+            raise StoreValidationError("Duplicate period in periods")
+        object.__setattr__(self, "periods", periods)
+        object.__setattr__(self, "themes", _items(self.themes, "themes", Theme))
+        object.__setattr__(self, "gaps", _items(self.gaps, "gaps", Gap))
 
     @property
     def evidence(self) -> tuple[EvidencePointer, ...]:

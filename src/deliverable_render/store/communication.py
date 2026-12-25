@@ -15,10 +15,13 @@ from typing import Any
 from deliverable_render.store import (
     Document,
     EvidencePointer,
+    FundInfo,
+    Gap,
     Record,
     Store,
     StoreValidationError,
     StructuredStore,
+    Theme,
 )
 from deliverable_render.store.validate import project_evidence, validate_store
 
@@ -116,6 +119,123 @@ def _mention_key(period: str, text: str, evidence: tuple[EvidencePointer, ...]) 
     source = [evidence[0].stable_id, evidence[0].page] if evidence else None
     identity = json.dumps([period, text, source], ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def _adapt_fund(data: dict[str, Any]) -> FundInfo | None:
+    raw_fund = data.get("fund")
+    if raw_fund is None:
+        return None
+    if not isinstance(raw_fund, dict):
+        raise CommunicationRenderError("fund must be an object")
+    raw_name = raw_fund.get("name")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return None
+    raw_manager = raw_fund.get("manager")
+    manager = raw_manager if isinstance(raw_manager, str) and raw_manager.strip() else None
+    return FundInfo(name=raw_name, manager=manager)
+
+
+def _adapt_periods(data: dict[str, Any]) -> tuple[str, ...]:
+    raw_periods = data.get("periods")
+    if raw_periods is None:
+        return ()
+    if not isinstance(raw_periods, list):
+        raise CommunicationRenderError("periods must be an array")
+    seen: set[str] = set()
+    indexed: list[tuple[tuple[int, float, int], str]] = []
+    for index, raw in enumerate(raw_periods):
+        if not isinstance(raw, dict):
+            raise CommunicationRenderError(f"periods[{index}] must be an object")
+        period_id = _text(raw.get("id"), f"periods[{index}].id")
+        if period_id in seen:
+            raise CommunicationRenderError(f"duplicate period ID {period_id!r}")
+        seen.add(period_id)
+        sort_value = raw.get("sort")
+        if isinstance(sort_value, (int, float)) and not isinstance(sort_value, bool):
+            sort_key = (0, float(sort_value), index)
+        else:
+            sort_key = (1, 0.0, index)
+        indexed.append((sort_key, period_id))
+    indexed.sort(key=lambda item: item[0])
+    return tuple(period_id for _, period_id in indexed)
+
+
+def _adapt_themes(data: dict[str, Any]) -> tuple[Theme, ...]:
+    raw_themes = data.get("themes")
+    if raw_themes is None:
+        return ()
+    if not isinstance(raw_themes, list):
+        raise CommunicationRenderError("themes must be an array")
+    themes: list[Theme] = []
+    for index, raw in enumerate(raw_themes):
+        if not isinstance(raw, dict):
+            raise CommunicationRenderError(f"themes[{index}] must be an object")
+        consumed: set[str] = set()
+
+        raw_id = raw.get("id")
+        theme_id: str | None = None
+        if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
+            if "id" in raw:
+                consumed.add("id")
+        elif isinstance(raw_id, str):
+            theme_id = raw_id
+            consumed.add("id")
+
+        raw_name = raw.get("name")
+        name = ""
+        if raw_name is None:
+            if "name" in raw:
+                consumed.add("name")
+        elif isinstance(raw_name, str):
+            name = raw_name
+            consumed.add("name")
+
+        description = ""
+        for desc_key in ("desc", "description"):
+            if desc_key in raw:
+                raw_desc = raw[desc_key]
+                if raw_desc is None:
+                    consumed.add(desc_key)
+                elif isinstance(raw_desc, str):
+                    description = raw_desc
+                    consumed.add(desc_key)
+                    break
+
+        raw_periods = raw.get("periods", [])
+        theme_periods: list[str] = []
+        if isinstance(raw_periods, list):
+            if "periods" in raw:
+                consumed.add("periods")
+            for period_index, period in enumerate(raw_periods):
+                theme_periods.append(_text(period, f"themes[{index}].periods[{period_index}]"))
+        else:
+            raise CommunicationRenderError(f"themes[{index}].periods must be an array")
+
+        extra = {key: value for key, value in raw.items() if key not in consumed}
+        themes.append(
+            Theme(
+                name=name,
+                description=description,
+                periods=tuple(theme_periods),
+                theme_id=theme_id,
+                extra=extra,
+            )
+        )
+    return tuple(themes)
+
+
+def _adapt_gaps(data: dict[str, Any]) -> tuple[Gap, ...]:
+    raw_gaps = data.get("gaps")
+    if raw_gaps is None:
+        return ()
+    if not isinstance(raw_gaps, list):
+        raise CommunicationRenderError("gaps must be an array")
+    gaps: list[Gap] = []
+    for index, raw in enumerate(raw_gaps):
+        if not isinstance(raw, dict):
+            raise CommunicationRenderError(f"gaps[{index}] must be an object")
+        gaps.append(Gap(attributes=raw))
+    return tuple(gaps)
 
 
 def adapt_store(
@@ -226,7 +346,14 @@ def adapt_store(
             )
     if not records:
         raise CommunicationRenderError("communication store has no renderable entry text")
-    return Store(tuple(records), tuple(documents))
+    return Store(
+        tuple(records),
+        tuple(documents),
+        fund=_adapt_fund(data),
+        periods=_adapt_periods(data),
+        themes=_adapt_themes(data),
+        gaps=_adapt_gaps(data),
+    )
 
 
 def adapt_profile(store_path: Path, paths_path: Path, document_root: Path | None = None) -> Store:

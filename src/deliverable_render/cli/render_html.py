@@ -18,7 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--document-paths", required=True, type=Path, action=StoreOnce)
     parser.add_argument("--document-root", type=Path, default=None, action=StoreOnce)
     parser.add_argument("--out", required=True, type=Path, action=StoreOnce)
-    parser.add_argument("--title", default="Evidence hub", action=StoreOnce)
+    parser.add_argument("--title", default=None, action=StoreOnce)
     parser.add_argument("--view", choices=("list", "grid"), default="list", action=StoreOnce)
     parser.add_argument("--force", action="store_true")
     parsed = parse_cli_args(parser, argv)
@@ -27,10 +27,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parsed
     try:
         store = adapt_profile(args.store, args.document_paths, document_root=args.document_root)
+        title = (
+            args.title
+            if args.title is not None
+            else (store.fund.name if store.fund is not None else "Evidence hub")
+        )
         html = render_html(
             store,
             RenderSpec(
-                title=args.title, document_url_template="file://{path}#page={page}", view=args.view
+                title=title, document_url_template="file://{path}#page={page}", view=args.view
             ),
         )
         source_documents = tuple(Path(document.path) for document in store.documents)

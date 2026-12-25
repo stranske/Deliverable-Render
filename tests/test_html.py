@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 import pytest
 
 from deliverable_render import RenderSpec, render_html
-from deliverable_render.store import Document, EvidencePointer, Record, Store
+from deliverable_render.store import Document, EvidencePointer, FundInfo, Gap, Record, Store, Theme
 from deliverable_render.store.communication import adapt_store
 
 
@@ -329,3 +329,48 @@ def test_search_filter_ui_no_js_fallback():
 
     # All rows are not hidden initially (no-js fallback)
     assert all("hidden" not in attrs for tag, attrs in parsed.tags if tag == "tr")
+
+
+def test_metadata_sections_escape_html_and_render_all_value_types():
+    hostile = '<script>alert("m")</script>&'
+    store = Store(
+        (Record("r1", "E", "2025Q4", "Gov", "Record in undeclared period"),),
+        (),
+        fund=FundInfo(hostile, hostile),
+        periods=("2025Q1", hostile),
+        themes=(
+            Theme(
+                name=hostile,
+                description=hostile,
+                periods=("2025Q1",),
+                extra={hostile: {"nested": True, "none": None, "num": 4, "obj": object()}},
+            ),
+            Theme(name="Plain", description="", periods=()),
+        ),
+        gaps=(
+            Gap(
+                {
+                    "period": hostile,
+                    "q": hostile,
+                    "empty": "",
+                    "flag": False,
+                    "nested": {"a": 1, "b": None},
+                    "items": ["x", ""],
+                    hostile: hostile,
+                }
+            ),
+            Gap({}),
+        ),
+    )
+    for view in ("list", "grid"):
+        output = render_html(store, RenderSpec("Report", view=view))
+        assert hostile not in output
+        parsed = ParsedHTML(output)
+        assert sum(tag == "script" for tag, _ in parsed.tags) == 1
+        joined = " ".join(parsed.text)
+        assert hostile in joined
+        assert "false" in joined
+        assert "a: 1" in joined
+        assert "2025Q4" in joined
+        if view == "grid":
+            assert "2025Q1" in joined

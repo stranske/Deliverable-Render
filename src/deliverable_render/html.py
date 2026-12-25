@@ -6,6 +6,7 @@ and printing are progressive enhancements using ES2015 browser APIs.
 
 import re
 import urllib.parse
+from collections.abc import Mapping
 from dataclasses import dataclass
 from html import escape
 from typing import Literal
@@ -141,6 +142,130 @@ def _url_path(raw: str, *, file_authority: bool = True) -> str:
     return urllib.parse.quote(raw, safe="/:")
 
 
+def _format_metadata_value(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (tuple, list)):
+        parts = [_format_metadata_value(item) for item in value]
+        return ", ".join(part for part in parts if part)
+    if isinstance(value, Mapping):
+        parts = [
+            f"{key}: {formatted}"
+            for key, item in value.items()
+            if (formatted := _format_metadata_value(item))
+        ]
+        return "; ".join(parts)
+    return str(value)
+
+
+def _render_fund_section(store: Store) -> str:
+    if store.fund is None:
+        return ""
+    parts = [f"<strong>Fund:</strong> {escape(store.fund.name)}"]
+    if store.fund.manager is not None:
+        parts.append(f"<strong>Manager:</strong> {escape(store.fund.manager)}")
+    return f'\n<p id="fund-info">{" | ".join(parts)}</p>'
+
+
+def _render_themes_section(store: Store) -> str:
+    if not store.themes:
+        return ""
+    formatted_extras: list[list[tuple[str, str]]] = []
+    for theme in store.themes:
+        entries = [
+            (key, formatted)
+            for key, value in theme.extra.items()
+            if (formatted := _format_metadata_value(value))
+        ]
+        formatted_extras.append(entries)
+    has_extras = any(formatted_extras)
+    extra_header = '<th scope="col">Details</th>' if has_extras else ""
+    theme_rows = []
+    for theme, extras in zip(store.themes, formatted_extras, strict=True):
+        label = theme.name or theme.theme_id or ""
+        periods_text = ", ".join(theme.periods)
+        extra_cell = ""
+        if has_extras:
+            if extras:
+                items = "".join(
+                    f"<li><strong>{escape(key)}</strong>: {escape(value)}</li>"
+                    for key, value in extras
+                )
+                extra_cell = f"<td><ul>{items}</ul></td>"
+            else:
+                extra_cell = "<td></td>"
+        theme_rows.append(
+            f'<tr><th scope="row">{escape(label)}</th>'
+            f"<td>{escape(theme.description)}</td>"
+            f"<td>{escape(periods_text)}</td>{extra_cell}</tr>"
+        )
+    count = len(store.themes)
+    noun = "theme" if count == 1 else "themes"
+    return f"""
+<section id="themes-section">
+<h2>Themes</h2>
+<div class="table-container">
+<table id="themes-table">
+<caption>{count} {noun}</caption>
+<thead><tr><th scope="col">Theme</th><th scope="col">Description</th><th scope="col">Periods</th>{extra_header}</tr></thead>
+<tbody>
+{"\n".join(theme_rows)}
+</tbody>
+</table>
+</div>
+</section>"""
+
+
+def _render_gaps_section(store: Store) -> str:
+    if not store.gaps:
+        return ""
+    gap_rows = []
+    for gap in store.gaps:
+        period_key: str | None = None
+        period_text = ""
+        for candidate in ("period", "q"):
+            value = gap.attributes.get(candidate)
+            if isinstance(value, str) and value.strip():
+                period_key = candidate
+                period_text = value
+                break
+        detail_items = []
+        for key, value in gap.attributes.items():
+            if key == period_key:
+                continue
+            formatted = _format_metadata_value(value)
+            if not formatted:
+                continue
+            if key in ("period", "q") and formatted == period_text:
+                continue
+            detail_items.append(f"<li><strong>{escape(key)}</strong>: {escape(formatted)}</li>")
+        details_cell = f"<ul>{''.join(detail_items)}</ul>" if detail_items else ""
+        gap_rows.append(
+            f'<tr><th scope="row">{escape(period_text)}</th><td>{details_cell}</td></tr>'
+        )
+    count = len(store.gaps)
+    noun = "gap" if count == 1 else "gaps"
+    return f"""
+<section id="gaps-section">
+<h2>Gaps</h2>
+<div class="table-container">
+<table id="gaps-table">
+<caption>{count} {noun}</caption>
+<thead><tr><th scope="col">Period</th><th scope="col">Details</th></tr></thead>
+<tbody>
+{"\n".join(gap_rows)}
+</tbody>
+</table>
+</div>
+</section>"""
+
+
 def render_html(store: Store, spec: RenderSpec) -> str:
     """Return a complete UTF-8-ready HTML document without fetching resources."""
     doc_paths = {doc.stable_id: doc.path for doc in store.documents}
@@ -181,7 +306,13 @@ def render_html(store: Store, spec: RenderSpec) -> str:
         )
 
     # Section-by-period grid
-    periods = sorted(store.period_index.keys())
+    if store.periods:
+        declared = list(store.periods)
+        declared_set = set(declared)
+        extra_periods = sorted(p for p in store.period_index if p not in declared_set)
+        periods = declared + extra_periods
+    else:
+        periods = sorted(store.period_index.keys())
     sections = sorted({r.section for r in store.records})
 
     grid_headers = "".join(f'<th scope="col">{escape(p)}</th>' for p in periods)
@@ -228,6 +359,9 @@ def render_html(store: Store, spec: RenderSpec) -> str:
 </table>
 """
     table = grid_table if spec.view == "grid" and grid_table else record_table
+    fund_section = _render_fund_section(store)
+    themes_section = _render_themes_section(store)
+    gaps_section = _render_gaps_section(store)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -238,7 +372,7 @@ def render_html(store: Store, spec: RenderSpec) -> str:
 </head>
 <body>
 <main>
-<h1>{title}</h1>
+<h1>{title}</h1>{fund_section}
 <button id="print-report" type="button" hidden>Print report</button>
 
 <div class="controls">
@@ -248,7 +382,7 @@ def render_html(store: Store, spec: RenderSpec) -> str:
 
 <div class="table-container">
 {table}
-</div>
+</div>{themes_section}{gaps_section}
 </main>
 <script>{_JAVASCRIPT}</script>
 </body>
