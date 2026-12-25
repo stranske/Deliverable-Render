@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from deliverable_render.cli._argparse import StoreOnce, configure_parser, parse_cli_args
+from deliverable_render.cli.render_docx import build_parser as build_docx_parser
 
 
 def test_store_once_accepts_first_value() -> None:
@@ -43,6 +44,24 @@ def test_deliberate_break_argparse_store_silently_overwrites_duplicate_flags() -
 def test_configure_parser_disables_exit_on_error() -> None:
     parser = configure_parser(argparse.ArgumentParser())
     assert parser.exit_on_error is False
+
+
+def test_docx_parser_rejects_duplicate_profile() -> None:
+    parser = build_docx_parser()
+    result = parse_cli_args(
+        parser,
+        [
+            "--store",
+            "store.json",
+            "--out",
+            "memo.docx",
+            "--profile",
+            "legacy",
+            "--profile",
+            "communication-synthesis",
+        ],
+    )
+    assert result == 2
 
 
 def test_parse_cli_args_rejects_before_namespace_populated() -> None:
