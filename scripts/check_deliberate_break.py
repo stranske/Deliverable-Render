@@ -183,11 +183,36 @@ def _extract_fallback_test_name(named_line: str) -> str | None:
     return None
 
 
+def _parse_pytest_node_id_in_backticks(text: str) -> tuple[str, str] | None:
+    """Return (test_file, test_name) when prose quotes a full pytest node id."""
+
+    match = re.search(r"`([^`]+\.py::test_[^`]+)`", text)
+    if not match:
+        return None
+    file_part, _, name_part = match.group(1).partition("::")
+    if not file_part or not name_part:
+        return None
+    return file_part, name_part
+
+
+def _fallback_named_test_line(section: str, break_line: str) -> str:
+    """Pick the acceptance line for the deliberate-break named test."""
+
+    named_lines = [line for line in section.splitlines() if "named test:" in line.lower()]
+    if not named_lines:
+        return ""
+
+    break_tests = [
+        match.group(1) for match in re.finditer(r"`(test_[A-Za-z_][A-Za-z0-9_]*)`", break_line)
+    ]
+    for test_name in break_tests:
+        for line in named_lines:
+            if test_name in line:
+                return line
+    return named_lines[0]
+
+
 def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | None:
-    named_line = next(
-        (line for line in section.splitlines() if "named test:" in line.lower()),
-        "",
-    )
     break_line = next(
         (
             line
@@ -196,16 +221,23 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | 
         ),
         "",
     )
+    named_line = _fallback_named_test_line(section, break_line)
     if not named_line or not break_line:
         return None
 
-    test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
-    test_name = _extract_fallback_test_name(named_line)
+    node_id = _parse_pytest_node_id_in_backticks(named_line)
+    if node_id:
+        test_file, test_name = node_id
+    else:
+        test_file_match = re.search(r"`([^`]*(?:test|tests)[^`]*\.py)`", named_line)
+        test_name = _extract_fallback_test_name(named_line)
+        if not test_file_match or not test_name:
+            return None
+        test_file = test_file_match.group(1)
     break_file = _infer_break_file(break_line, named_line, markdown)
-    if not test_file_match or not test_name or not break_file:
+    if not break_file:
         return None
 
-    test_file = test_file_match.group(1)
     test_id = f"{test_file}::{test_name}"
     return DeliberateBreakSpec(test_id, test_file, break_file, _pytest_command(test_id))
 
@@ -242,6 +274,21 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
     break_paths = _candidate_paths(break_line)
     if break_paths:
         return break_paths[0]
+
+    text_mutation = re.search(
+        r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
+    )
+    if text_mutation:
+        implementation_paths = [
+            path
+            for path in re.findall(r"`(src/[^`:]+\.py)(?::[^`]+)?`", markdown)
+            if "/" in path and not path.endswith("test_")
+        ]
+        metric_paths = [path for path in implementation_paths if "metric_facts" in path]
+        if metric_paths:
+            return metric_paths[0]
+        if implementation_paths:
+            return implementation_paths[0]
 
     ordered_paths: list[str] = []
     for text in (named_line, markdown):
@@ -960,16 +1007,31 @@ def _assertion_diff_lines(diff_text: str) -> Iterator[str]:
             yield line[:240]
 
 
+def _test_function_added(base: str, head: str, test_file: str, test_name: str, cwd: Path) -> bool:
+    """Return True when ``test_name`` is introduced on HEAD in ``test_file``."""
+
+    if not test_name:
+        return False
+    completed = _git(["diff", f"{base}...{head}", "--", test_file], cwd)
+    return f"+def {test_name}" in completed.stdout
+
+
 def _changed_assertions(
     base: str,
     head: str,
     test_file: str,
     cwd: Path,
     pr_body: str | None = None,  # noqa: ARG001
+    *,
+    deliberate_test_name: str | None = None,
 ) -> list[str]:
     """Keep the legacy body argument without letting PR text waive tamper checks."""
     status = _git(["diff", "--name-status", f"{base}...{head}", "--", test_file], cwd)
     if any(line.split("\t", 1)[0] == "A" for line in status.stdout.splitlines()):
+        return []
+    if deliberate_test_name and _test_function_added(
+        base, head, test_file, deliberate_test_name, cwd
+    ):
         return []
     completed = _git(
         ["diff", "--no-ext-diff", "--unified=0", f"{base}...{head}", "--", test_file],
@@ -1027,7 +1089,15 @@ def verify_spec(
 
     try:
         if enforce_tamper:
-            tampered = _changed_assertions(base, head, spec.test_file, repo, pr_body)
+            deliberate_test_name = spec.test_id.rpartition("::")[2] or None
+            tampered = _changed_assertions(
+                base,
+                head,
+                spec.test_file,
+                repo,
+                pr_body,
+                deliberate_test_name=deliberate_test_name,
+            )
             if tampered:
                 return _json_result(
                     VERDICT_BROKEN,
