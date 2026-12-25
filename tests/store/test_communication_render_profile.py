@@ -1850,6 +1850,11 @@ def test_html_hub_renders_fund_themes_gaps_and_missing_periods(tmp_path: Path) -
         assert "Quarterly letter not received from manager" in gaps_text
         assert "high" in gaps_text
 
+        assert 'id="themes-section"' in raw_html
+        assert 'id="gaps-section"' in raw_html
+        if view == "list":
+            assert 'id="record-list"' in raw_html
+            assert 'id="section-grid"' not in raw_html
         if view == "grid":
             assert parsed.table_headers["section-grid"] == [
                 "Section",
