@@ -368,6 +368,409 @@ def test_console_script_ignores_stale_global_path_entry(
     test_installed_console_commands_render_all_three_outputs(output_dir)
 
 
+def test_duplicate_store_option_rejected_without_overwriting_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    second_store = tmp_path / "second-store.json"
+    shutil.copyfile(STORE, second_store)
+    alternate_paths = tmp_path / "paths-alt.json"
+    shutil.copyfile(PATHS, alternate_paths)
+    preserved = b"pre-existing reviewed output"
+
+    html_out = tmp_path / "hub.html"
+    html_out.write_bytes(preserved)
+    html_args = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--out",
+        str(html_out),
+        "--force",
+    ]
+    assert html_main(html_args) == 2
+    assert html_out.read_bytes() == preserved
+    html_err = capsys.readouterr().err
+    assert "--store" in html_err
+    assert "cannot be specified more than once" in html_err
+    assert not html_err.startswith("render-html-hub:")
+
+    fresh_html_out = tmp_path / "fresh-hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--store",
+                str(second_store),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(fresh_html_out),
+            ]
+        )
+        == 2
+    )
+    assert not fresh_html_out.exists()
+
+    deck_out = tmp_path / "deck.pptx"
+    deck_out.write_bytes(preserved)
+    pptx_args = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--manifest",
+        str(MANIFEST),
+        "--template",
+        str(TEMPLATE),
+        "--out",
+        str(deck_out),
+        "--force",
+    ]
+    assert pptx_main(pptx_args) == 2
+    assert deck_out.read_bytes() == preserved
+    pptx_err = capsys.readouterr().err
+    assert "--store" in pptx_err
+    assert "cannot be specified more than once" in pptx_err
+
+    docx_out = tmp_path / "memo.docx"
+    docx_out.write_bytes(preserved)
+    docx_args = [
+        "--profile",
+        "communication-synthesis",
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+        "--memo-overlay",
+        str(MEMO),
+        "--out",
+        str(docx_out),
+        "--force",
+    ]
+    assert docx_main(docx_args) == 2
+    assert docx_out.read_bytes() == preserved
+    docx_err = capsys.readouterr().err
+    assert "--store" in docx_err
+    assert "cannot be specified more than once" in docx_err
+
+    duplicate_out = tmp_path / "duplicate-out.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(html_out),
+                "--out",
+                str(duplicate_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert html_out.read_bytes() == preserved
+    assert not duplicate_out.exists()
+    out_err = capsys.readouterr().err
+    assert "--out" in out_err
+    assert "cannot be specified more than once" in out_err
+
+    paths_dup_out = tmp_path / "paths-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--document-paths",
+                str(alternate_paths),
+                "--out",
+                str(paths_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not paths_dup_out.exists()
+    paths_err = capsys.readouterr().err
+    assert "--document-paths" in paths_err
+    assert "cannot be specified more than once" in paths_err
+
+    alternate_manifest = tmp_path / "manifest-alt.json"
+    shutil.copyfile(MANIFEST, alternate_manifest)
+    manifest_dup_out = tmp_path / "manifest-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--manifest",
+                str(alternate_manifest),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(manifest_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not manifest_dup_out.exists()
+    manifest_err = capsys.readouterr().err
+    assert "--manifest" in manifest_err
+    assert "cannot be specified more than once" in manifest_err
+
+    alternate_memo = tmp_path / "memo-alt.json"
+    shutil.copyfile(MEMO, alternate_memo)
+    memo_dup_out = tmp_path / "memo-dup.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--memo-overlay",
+                str(MEMO),
+                "--memo-overlay",
+                str(alternate_memo),
+                "--out",
+                str(memo_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not memo_dup_out.exists()
+    memo_err = capsys.readouterr().err
+    assert "--memo-overlay" in memo_err
+    assert "cannot be specified more than once" in memo_err
+
+    alternate_template = tmp_path / "template-alt.pptx"
+    shutil.copyfile(TEMPLATE, alternate_template)
+    template_dup_out = tmp_path / "template-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--template",
+                str(TEMPLATE),
+                "--template",
+                str(alternate_template),
+                "--out",
+                str(template_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not template_dup_out.exists()
+    template_err = capsys.readouterr().err
+    assert "--template" in template_err
+    assert "cannot be specified more than once" in template_err
+
+    alternate_prior = tmp_path / "prior-manifest.json"
+    shutil.copyfile(MANIFEST, alternate_prior)
+    prior_dup_out = tmp_path / "prior-dup.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--prior-manifest",
+                str(MANIFEST),
+                "--prior-manifest",
+                str(alternate_prior),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(prior_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not prior_dup_out.exists()
+    prior_err = capsys.readouterr().err
+    assert "--prior-manifest" in prior_err
+    assert "cannot be specified more than once" in prior_err
+
+    kind_dup_out = tmp_path / "kind-dup.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--memo-overlay",
+                str(MEMO),
+                "--kind",
+                "change",
+                "--kind",
+                "continuity",
+                "--out",
+                str(kind_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not kind_dup_out.exists()
+    kind_err = capsys.readouterr().err
+    assert "--kind" in kind_err
+    assert "cannot be specified more than once" in kind_err
+
+    title_dup_out = tmp_path / "title-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--title",
+                "First title",
+                "--title",
+                "Second title",
+                "--out",
+                str(title_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not title_dup_out.exists()
+    title_err = capsys.readouterr().err
+    assert "--title" in title_err
+    assert "cannot be specified more than once" in title_err
+
+    view_dup_out = tmp_path / "view-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--view",
+                "list",
+                "--view",
+                "grid",
+                "--out",
+                str(view_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not view_dup_out.exists()
+    view_err = capsys.readouterr().err
+    assert "--view" in view_err
+    assert "cannot be specified more than once" in view_err
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    root_a.mkdir()
+    root_b.mkdir()
+    root_dup_out = tmp_path / "root-dup.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--document-root",
+                str(root_a),
+                "--document-root",
+                str(root_b),
+                "--out",
+                str(root_dup_out),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert not root_dup_out.exists()
+    root_err = capsys.readouterr().err
+    assert "--document-root" in root_err
+    assert "cannot be specified more than once" in root_err
+
+
+def test_deliberate_break_duplicate_store_must_fail_then_restore(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Deliberate-break gate: overwriting --store must allow duplicate stores to render."""
+    from deliverable_render.cli._argparse import StoreOnce
+
+    second_store = tmp_path / "second-store.json"
+    shutil.copyfile(STORE, second_store)
+    broken_out = tmp_path / "broken-hub.html"
+    fixed_out = tmp_path / "fixed-hub.html"
+    shared_tail = [
+        "--store",
+        str(STORE),
+        "--store",
+        str(second_store),
+        "--document-paths",
+        str(PATHS),
+    ]
+    broken_args = [*shared_tail, "--out", str(broken_out)]
+    fixed_args = [*shared_tail, "--out", str(fixed_out)]
+
+    def overwrite_only(
+        self,
+        parser,
+        namespace,
+        values,
+        option_string=None,
+    ) -> None:
+        setattr(namespace, self.dest, values)
+
+    original_call = StoreOnce.__call__
+    StoreOnce.__call__ = overwrite_only  # type: ignore[method-assign]
+    try:
+        assert html_main(broken_args) == 0
+        assert broken_out.exists()
+    finally:
+        StoreOnce.__call__ = original_call  # type: ignore[method-assign]
+
+    capsys.readouterr()
+    assert html_main(fixed_args) == 2
+    assert not fixed_out.exists()
+    err = capsys.readouterr().err
+    assert "--store" in err
+    assert "cannot be specified more than once" in err
+
+
 def test_missing_document_path_fails_before_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
