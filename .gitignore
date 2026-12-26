@@ -102,3 +102,7 @@ node_modules/
 build/
 *.egg-info/
 .coverage
+
+# Generated CI/pytest coverage and JUnit artifacts (root-anchored so fixtures stay committable).
+/coverage.json
+/pytest-junit.xml
