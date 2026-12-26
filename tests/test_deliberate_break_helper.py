@@ -46,7 +46,13 @@ def test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag() -
 
 
 def test_deliberate_break_helper_collects_without_import_error() -> None:
-    """Regression: module imports must succeed during pytest collection (no ImportError)."""
+    """Regression: module imports must succeed during pytest collection (no ImportError).
+
+    Issue #262 / sync PR #260: ``_fallback_named_test_line`` must exist on the consumer
+    ``scripts/check_deliberate_break.py`` that this module imports at load time.
+    """
+
+    assert hasattr(check_deliberate_break, "_fallback_named_test_line")
 
     repo_root = Path(__file__).resolve().parents[1]
     proc = subprocess.run(
