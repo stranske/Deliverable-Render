@@ -38,6 +38,10 @@ _GIT_NETWORK_ERROR_MARKERS = (
     "returned error: 503",
     "returned error: 504",
 )
+_PERMANENT_CLONE_FAILURE_MARKERS = (
+    "pinnedpubkey",
+    "ssl certificate problem",
+)
 
 
 def _request_headers(url: str) -> dict[str, str]:
@@ -94,26 +98,25 @@ def _fetch_workflows_main(relative_path: str, *, revision: str) -> bytes:
 
 
 def _patch_already_applied(worktree: Path, patch_path: Path, local_script: Path) -> bool:
-    reverse_check = subprocess.run(
+    subprocess.run(
         ["git", "apply", "--reverse", "--check", str(patch_path)],
         cwd=worktree,
         capture_output=True,
         text=True,
         check=False,
     )
-    if reverse_check.returncode == 0:
-        return True
     local_bytes = local_script.read_bytes()
     upstream_script = worktree / "scripts" / "check_deliberate_break.py"
     upstream_template = (
         worktree / "templates" / "consumer-repo" / "scripts" / "check_deliberate_break.py"
     )
-    return (
-        upstream_script.is_file()
-        and upstream_template.is_file()
-        and upstream_script.read_bytes() == local_bytes
+    if not (upstream_script.is_file() and upstream_template.is_file()):
+        return False
+    byte_match = (
+        upstream_script.read_bytes() == local_bytes
         and upstream_template.read_bytes() == local_bytes
     )
+    return byte_match
 
 
 @pytest.mark.slow
@@ -181,7 +184,8 @@ def _clone_workflows_main(clone_dir: Path) -> None:
     if clone.returncode != 0:
         detail = (clone.stderr or clone.stdout).strip()
         lowered = detail.lower()
-        if any(marker in lowered for marker in _GIT_NETWORK_ERROR_MARKERS):
+        permanent = any(marker in lowered for marker in _PERMANENT_CLONE_FAILURE_MARKERS)
+        if not permanent and any(marker in lowered for marker in _GIT_NETWORK_ERROR_MARKERS):
             pytest.skip(f"Workflows upstream clone unavailable: {detail}")
         assert clone.returncode == 0, detail
 
@@ -488,22 +492,70 @@ def test_urlopen_bytes_reraises_non_rate_limit_4xx(monkeypatch: pytest.MonkeyPat
     assert attempts == 1
 
 
-def test_patch_already_applied_detects_reverse_apply(tmp_path: Path) -> None:
-    """_patch_already_applied returns True when git apply --reverse --check succeeds."""
+def _deliberate_break_worktree(tmp_path: Path) -> tuple[Path, Path]:
+    """Create a minimal tree with both upstream script paths."""
 
-    target = tmp_path / "sample.txt"
-    target.write_text("line1\nnew line\n", encoding="utf-8")
-    patch = tmp_path / "change.patch"
-    patch.write_text(
-        "--- a/sample.txt\n"
-        "+++ b/sample.txt\n"
-        "@@ -1,2 +1,2 @@\n"
-        " line1\n"
-        "-old line\n"
-        "+new line\n",
-        encoding="utf-8",
-    )
-    assert _patch_already_applied(tmp_path, patch, _LOCAL_SCRIPT) is True
+    worktree = tmp_path / "wt"
+    script = worktree / "scripts" / "check_deliberate_break.py"
+    template = worktree / "templates" / "consumer-repo" / "scripts" / "check_deliberate_break.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    template.parent.mkdir(parents=True, exist_ok=True)
+    patch_path = tmp_path / "dummy.patch"
+    patch_path.write_text("", encoding="utf-8")
+    return worktree, patch_path
+
+
+def test_patch_already_applied_requires_byte_parity_with_reverse_success(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Reverse apply succeeding alone is insufficient; upstream scripts must match local bytes."""
+
+    worktree, patch_path = _deliberate_break_worktree(tmp_path)
+    local_bytes = _LOCAL_SCRIPT.read_bytes()
+    script = worktree / "scripts" / "check_deliberate_break.py"
+    template = worktree / "templates" / "consumer-repo" / "scripts" / "check_deliberate_break.py"
+    script.write_bytes(local_bytes)
+    template.write_bytes(b"# differs from local\n")
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[:4] == ["git", "apply", "--reverse", "--check"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise AssertionError(f"unexpected subprocess: {args}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert _patch_already_applied(worktree, patch_path, _LOCAL_SCRIPT) is False
+
+
+def test_patch_already_applied_true_when_both_upstream_scripts_match_local(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both upstream scripts matching local bytes returns True when reverse check succeeds."""
+
+    worktree, patch_path = _deliberate_break_worktree(tmp_path)
+    local_bytes = _LOCAL_SCRIPT.read_bytes()
+    script = worktree / "scripts" / "check_deliberate_break.py"
+    template = worktree / "templates" / "consumer-repo" / "scripts" / "check_deliberate_break.py"
+    script.write_bytes(local_bytes)
+    template.write_bytes(local_bytes)
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[:4] == ["git", "apply", "--reverse", "--check"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise AssertionError(f"unexpected subprocess: {args}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert _patch_already_applied(worktree, patch_path, _LOCAL_SCRIPT) is True
+
+
+def test_patch_already_applied_false_when_upstream_script_path_missing(tmp_path: Path) -> None:
+    """Missing either upstream script path returns False even when the other matches."""
+
+    worktree, patch_path = _deliberate_break_worktree(tmp_path)
+    local_bytes = _LOCAL_SCRIPT.read_bytes()
+    script = worktree / "scripts" / "check_deliberate_break.py"
+    script.write_bytes(local_bytes)
+
+    assert _patch_already_applied(worktree, patch_path, _LOCAL_SCRIPT) is False
 
 
 def test_clone_workflows_main_skips_on_network_failure(
@@ -536,4 +588,36 @@ def test_clone_workflows_main_skips_on_network_failure(
         ),
     )
     with pytest.raises(AssertionError, match="destination path already exists"):
+        _clone_workflows_main(tmp_path / "workflows")
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["git", "clone"],
+            returncode=128,
+            stdout="",
+            stderr=(
+                "fatal: unable to access 'https://github.com/stranske/Workflows.git/': "
+                "SSL certificate problem: self-signed certificate"
+            ),
+        ),
+    )
+    with pytest.raises(AssertionError, match="SSL certificate problem"):
+        _clone_workflows_main(tmp_path / "workflows")
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=["git", "clone"],
+            returncode=128,
+            stdout="",
+            stderr=(
+                "fatal: unable to access 'https://github.com/stranske/Workflows.git/': "
+                "pinnedPubKey mismatch"
+            ),
+        ),
+    )
+    with pytest.raises(AssertionError, match="pinnedPubKey mismatch"):
         _clone_workflows_main(tmp_path / "workflows")
