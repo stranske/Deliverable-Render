@@ -166,7 +166,7 @@ def _fake_tamper_git(base_source: str, head_source: str, calls: list[list[str]])
             "base...head",
             "--",
             _TAMPER_FILE,
-        ): f"@@ -1 +1 @@\n-    {OLD}\n+    {NEW}\n",
+        ): f"@@ -3 +3 @@\n-    {OLD}\n+    {NEW}\n",
         ("merge-base", "base", "head"): "base-sha\n",
         ("show", f"base-sha:{_TAMPER_FILE}"): base_source,
         ("show", f"head:{_TAMPER_FILE}"): head_source,
