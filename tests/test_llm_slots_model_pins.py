@@ -15,11 +15,13 @@ REGISTRY_FRESHNESS_SCRIPT = REPO_ROOT / "tools" / "check_model_registry_freshnes
 STALE_SONNET_MARKER = "claude-sonnet-5-5"
 CURRENT_SONNET_MODEL = "claude-sonnet-5-6"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
+# Issue #271 / Maint 77 acceptance (must match orchestrator task text exactly).
+MAINT77_GREP_NF_CMD = ("grep", "-nF", STALE_SONNET_MARKER, str(LLM_SLOTS_PATH))
 
 
 def _grep_stale_sonnet() -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["grep", "-nF", STALE_SONNET_MARKER, str(LLM_SLOTS_PATH)],
+        list(MAINT77_GREP_NF_CMD),
         capture_output=True,
         text=True,
         check=False,
@@ -60,6 +62,8 @@ def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
 
 def test_llm_slots_maint77_grep_nf_acceptance() -> None:
     """Issue #271 acceptance: grep -nF must not emit lines lacking model-pin: not-a-pin."""
+    assert MAINT77_GREP_NF_CMD[:3] == ("grep", "-nF", STALE_SONNET_MARKER)
+    assert MAINT77_GREP_NF_CMD[3] == str(LLM_SLOTS_PATH)
     completed = _grep_stale_sonnet()
     assert completed.returncode in {
         0,

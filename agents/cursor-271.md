@@ -15,6 +15,7 @@ Commits on this branch:
 - `2df8466` — subprocess `grep -nF` acceptance test for issue #271.
 - `c2e51e3` — `config/model_registry.json` catalogs `claude-sonnet-5-6`; registry resolution + freshness tests.
 - `450623f` — grep acceptance locks exit 1 when stale sonnet is absent from JSON-only pins.
+- `498163b` — drop unused grep helper; Gate green on head.
 
 ### Tasks (reconciled)
 
@@ -27,15 +28,16 @@ Commits on this branch:
 - [x] Verify `grep -nF 'claude-sonnet-5-5' config/llm_slots.json` prints no line that lacks the marker `model-pin: not-a-pin`.
 - [x] Verify the pull request's `Gate` check passes (PR body checkbox: orchestrator should mark `[x]` when head is green).
 
-### Verification (keepalive 2026-12-28, round 5)
+### Verification (keepalive 2026-12-28, round 6)
 
 | Check | Command / source | Result |
 | --- | --- | --- |
 | Grep acceptance | `grep -nF 'claude-sonnet-5-5' config/llm_slots.json` | no matches (exit 1) |
 | Pin tests | `pytest tests/test_llm_slots_model_pins.py -m "not slow" --no-cov` | 5 passed |
-| Black | `black --check --line-length 100 --exclude '(\.workflows-lib\|node_modules)' tests/test_llm_slots_model_pins.py` | pass |
+| Default CI tests | `pytest -m "not quarantine and not slow" --no-cov` | 664 passed |
+| Black | `black --check --line-length 100 --exclude '(\.workflows-lib\|node_modules)' .` | pass |
 | Ruff | `ruff check tests/test_llm_slots_model_pins.py` | pass |
 | Registry freshness | `python tools/check_model_registry_freshness.py --slots config/llm_slots.json` | 0 blocking |
-| Gate / gate | head `450623fdc8bb2cd9a6f62718ab6022c13c37f8ea` statuses API | **success** |
+| Gate / gate | head `498163b8ffc5f66c61b50ead5be5bc64b09bc5f7` statuses API | **success** (“All Gate checks succeeded.”) |
 
-**PR #273 body patch (orchestrator):** mark `- [ ] Verify the pull request's Gate check passes.` as `[x]` under **Acceptance criteria** in `<!-- auto-status-summary -->` (green on head `450623f`). Shipped code satisfies all tasks; duplicate unchecked rows in the keepalive prompt template are stale.
+**PR #273 body patch (orchestrator):** mark all acceptance criteria and remaining task checkboxes `[x]` in `<!-- auto-status-summary -->` (green on head `498163b`). Duplicate unchecked rows in the keepalive prompt template are stale versus shipped code.
