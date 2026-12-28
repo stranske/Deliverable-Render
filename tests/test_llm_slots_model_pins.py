@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tools.llm_registry import load_model_registry, registry_entry_for
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LLM_SLOTS_PATH = REPO_ROOT / "config" / "llm_slots.json"
 REGISTRY_FRESHNESS_SCRIPT = REPO_ROOT / "tools" / "check_model_registry_freshness.py"
@@ -41,6 +43,14 @@ def test_llm_slots_slot2_uses_current_sonnet_catalog() -> None:
     assert slots[1]["name"] == "slot2"
     assert slots[1]["provider"] == "anthropic"
     assert slots[1]["model"] == CURRENT_SONNET_MODEL
+
+
+def test_llm_slots_slot2_pin_resolves_in_model_registry() -> None:
+    """Bundled explicit pins must resolve to a current registry entry or runtime ignores them."""
+    entry = registry_entry_for("anthropic", CURRENT_SONNET_MODEL, registry=load_model_registry())
+    assert entry is not None
+    assert entry.lifecycle == "current"
+    assert not entry.blocked
 
 
 def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
