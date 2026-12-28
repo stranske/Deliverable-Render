@@ -26,15 +26,6 @@ def _grep_stale_sonnet() -> subprocess.CompletedProcess[str]:
     )
 
 
-def _grep_lines_mentioning_stale_sonnet() -> list[str]:
-    completed = _grep_stale_sonnet()
-    assert completed.returncode in {
-        0,
-        1,
-    }, f"grep failed: {completed.stderr.strip() or completed.stdout}"
-    return completed.stdout.splitlines()
-
-
 def _assert_stale_sonnet_lines_are_marked_not_a_pin(lines: list[str]) -> None:
     for line in lines:
         assert (

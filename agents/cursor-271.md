@@ -14,6 +14,7 @@ Commits on this branch:
 - `3d7cc09` — `tests/test_llm_slots_model_pins.py` encodes Maint 77 grep acceptance.
 - `2df8466` — subprocess `grep -nF` acceptance test for issue #271.
 - `c2e51e3` — `config/model_registry.json` catalogs `claude-sonnet-5-6`; registry resolution + freshness tests.
+- `450623f` — grep acceptance locks exit 1 when stale sonnet is absent from JSON-only pins.
 
 ### Tasks (reconciled)
 
@@ -26,7 +27,7 @@ Commits on this branch:
 - [x] Verify `grep -nF 'claude-sonnet-5-5' config/llm_slots.json` prints no line that lacks the marker `model-pin: not-a-pin`.
 - [x] Verify the pull request's `Gate` check passes (PR body checkbox: orchestrator should mark `[x]` when head is green).
 
-### Verification (keepalive 2026-12-28, round 4)
+### Verification (keepalive 2026-12-28, round 5)
 
 | Check | Command / source | Result |
 | --- | --- | --- |
@@ -34,9 +35,7 @@ Commits on this branch:
 | Pin tests | `pytest tests/test_llm_slots_model_pins.py -m "not slow" --no-cov` | 5 passed |
 | Black | `black --check --line-length 100 --exclude '(\.workflows-lib\|node_modules)' tests/test_llm_slots_model_pins.py` | pass |
 | Ruff | `ruff check tests/test_llm_slots_model_pins.py` | pass |
-| Mypy | `mypy tests/test_llm_slots_model_pins.py` | pass |
 | Registry freshness | `python tools/check_model_registry_freshness.py --slots config/llm_slots.json` | 0 blocking |
-| Deliberate-break gate | PR #273 body has no deliberate-break marker | SKIPPED |
-| Gate / gate | head `c2e51e3869a92d85389bcb3ce351e8f3ce2c6ef5` statuses API | **success** |
+| Gate / gate | head `450623fdc8bb2cd9a6f62718ab6022c13c37f8ea` statuses API | **success** |
 
-**PR #273 body patch (orchestrator):** in `<!-- auto-status-summary -->`, set Acceptance criteria Gate checkbox to `[x]` (verified green on head `c2e51e3`). Full-issue `<details>` task list is stale vs. shipped code; optional cleanup only.
+**PR #273 body patch (orchestrator):** mark `- [ ] Verify the pull request's Gate check passes.` as `[x]` under **Acceptance criteria** in `<!-- auto-status-summary -->` (green on head `450623f`). Shipped code satisfies all tasks; duplicate unchecked rows in the keepalive prompt template are stale.
