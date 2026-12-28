@@ -39,6 +39,13 @@ def _assert_stale_sonnet_lines_are_marked_not_a_pin(lines: list[str]) -> None:
         ), f"{LLM_SLOTS_PATH}: line mentions {STALE_SONNET_MARKER} without {NOT_A_PIN_MARKER!r}: {line!r}"
 
 
+def test_issue_271_slots_1_model_newer_version_api_pathway() -> None:
+    """Task: slots[1].model from claude-sonnet-5-5 → claude-sonnet-5-6 (api pathway)."""
+    pin = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))["slots"][1]["model"]
+    assert pin == CURRENT_SONNET_MODEL
+    assert pin != STALE_SONNET_MARKER
+
+
 def test_llm_slots_slot2_uses_current_sonnet_catalog() -> None:
     slots = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))["slots"]
     assert slots[1]["name"] == "slot2"
