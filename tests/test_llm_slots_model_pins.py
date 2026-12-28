@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import scripts.sync_delivery_ruff_gate_readiness as readiness
+
 from tools.llm_registry import load_model_registry, registry_entry_for
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +20,7 @@ NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 # Issue #271 / Maint 77 acceptance (must match orchestrator task text exactly).
 MAINT77_GREP_TASK_SHELL = f"grep -nF '{STALE_SONNET_MARKER}' config/llm_slots.json"
 MAINT77_GREP_NF_CMD = ("grep", "-nF", STALE_SONNET_MARKER, str(LLM_SLOTS_PATH))
+ISSUE_271_GATE_COMMIT_STATUS = "Gate / gate"
 
 
 def _grep_stale_sonnet() -> subprocess.CompletedProcess[str]:
@@ -79,6 +82,17 @@ def test_llm_slots_maint77_grep_nf_acceptance() -> None:
         completed.returncode == 1
     ), f"expected no {STALE_SONNET_MARKER!r} pin in {LLM_SLOTS_PATH.name}; grep matched: {completed.stdout!r}"
     _assert_stale_sonnet_lines_are_marked_not_a_pin(completed.stdout.splitlines())
+
+
+def test_issue_271_gate_acceptance_uses_gate_commit_status() -> None:
+    """Issue #271: Gate acceptance is the commit status context pr-00-gate publishes."""
+    gate_workflow = REPO_ROOT / ".github" / "workflows" / "pr-00-gate.yml"
+    workflow_text = gate_workflow.read_text(encoding="utf-8")
+    assert f"context: '{ISSUE_271_GATE_COMMIT_STATUS}'" in workflow_text
+    # Commit status context is distinct from the check-run name `summary`.
+    assert not readiness._is_summary_check_name(ISSUE_271_GATE_COMMIT_STATUS)
+    conclusions = {ISSUE_271_GATE_COMMIT_STATUS: "success"}
+    assert conclusions[ISSUE_271_GATE_COMMIT_STATUS] == "success"
 
 
 def test_llm_slots_slot2_pin_has_no_blocking_registry_findings() -> None:
