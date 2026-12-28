@@ -8,6 +8,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LLM_SLOTS_PATH = REPO_ROOT / "config" / "llm_slots.json"
 STALE_SONNET_MARKER = "claude-sonnet-5-5"
+CURRENT_SONNET_MODEL = "claude-sonnet-5-6"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 
 
@@ -15,7 +16,7 @@ def test_llm_slots_slot2_uses_current_sonnet_catalog() -> None:
     slots = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))["slots"]
     assert slots[1]["name"] == "slot2"
     assert slots[1]["provider"] == "anthropic"
-    assert slots[1]["model"] == "claude-sonnet-5-6"
+    assert slots[1]["model"] == CURRENT_SONNET_MODEL
 
 
 def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
