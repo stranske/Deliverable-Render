@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LLM_SLOTS_PATH = REPO_ROOT / "config" / "llm_slots.json"
+REGISTRY_FRESHNESS_SCRIPT = REPO_ROOT / "tools" / "check_model_registry_freshness.py"
 STALE_SONNET_MARKER = "claude-sonnet-5-5"
 CURRENT_SONNET_MODEL = "claude-sonnet-5-6"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
@@ -54,3 +56,15 @@ def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
 def test_llm_slots_maint77_grep_nf_acceptance() -> None:
     """Issue #271 acceptance: grep -nF must not emit lines lacking model-pin: not-a-pin."""
     _assert_stale_sonnet_lines_are_marked_not_a_pin(_grep_lines_mentioning_stale_sonnet())
+
+
+def test_llm_slots_slot2_pin_has_no_blocking_registry_findings() -> None:
+    """Consumer slot pins must not introduce blocking model-registry freshness findings."""
+    completed = subprocess.run(
+        [sys.executable, str(REGISTRY_FRESHNESS_SCRIPT), "--slots", str(LLM_SLOTS_PATH)],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO_ROOT,
+    )
+    assert completed.returncode == 0, completed.stderr.strip() or completed.stdout.strip()
