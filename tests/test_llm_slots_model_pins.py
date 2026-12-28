@@ -17,13 +17,17 @@ CURRENT_SONNET_MODEL = "claude-sonnet-5-6"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 
 
-def _grep_lines_mentioning_stale_sonnet() -> list[str]:
-    completed = subprocess.run(
+def _grep_stale_sonnet() -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
         ["grep", "-nF", STALE_SONNET_MARKER, str(LLM_SLOTS_PATH)],
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def _grep_lines_mentioning_stale_sonnet() -> list[str]:
+    completed = _grep_stale_sonnet()
     assert completed.returncode in {
         0,
         1,
@@ -65,7 +69,16 @@ def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
 
 def test_llm_slots_maint77_grep_nf_acceptance() -> None:
     """Issue #271 acceptance: grep -nF must not emit lines lacking model-pin: not-a-pin."""
-    _assert_stale_sonnet_lines_are_marked_not_a_pin(_grep_lines_mentioning_stale_sonnet())
+    completed = _grep_stale_sonnet()
+    assert completed.returncode in {
+        0,
+        1,
+    }, f"grep failed: {completed.stderr.strip() or completed.stdout}"
+    # config/llm_slots.json is JSON-only pins; stale id absent => exit 1, no output lines.
+    assert (
+        completed.returncode == 1
+    ), f"expected no {STALE_SONNET_MARKER!r} pin in {LLM_SLOTS_PATH.name}; grep matched: {completed.stdout!r}"
+    _assert_stale_sonnet_lines_are_marked_not_a_pin(completed.stdout.splitlines())
 
 
 def test_llm_slots_slot2_pin_has_no_blocking_registry_findings() -> None:
