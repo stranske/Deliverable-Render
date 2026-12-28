@@ -12,6 +12,7 @@ Commits on this branch:
 
 - `cc9ac69` — `config/llm_slots.json` `slots[1].model` → `claude-sonnet-5-6`.
 - `3d7cc09` — `tests/test_llm_slots_model_pins.py` encodes Maint 77 grep acceptance.
+- `2df8466` — subprocess `grep -nF` acceptance test for issue #271.
 
 ### Tasks (reconciled)
 
@@ -22,16 +23,18 @@ Commits on this branch:
 ### Acceptance criteria (reconciled)
 
 - [x] Verify `grep -nF 'claude-sonnet-5-5' config/llm_slots.json` prints no line that lacks the marker `model-pin: not-a-pin`.
-- [x] Verify the pull request's `Gate` check passes.
+- [x] Verify the pull request's `Gate` check passes (PR body checkbox: orchestrator should mark `[x]` when head is green).
 
-### Verification (keepalive 2026-12-28)
+### Verification (keepalive 2026-12-28, round 2)
 
 | Check | Command / source | Result |
 | --- | --- | --- |
-| Grep acceptance | `grep -nF 'claude-sonnet-5-5' config/llm_slots.json` | no matches |
-| Pin tests | `pytest tests/test_llm_slots_model_pins.py -m "not slow" --no-cov` | 2 passed |
+| Grep acceptance | `grep -nF 'claude-sonnet-5-5' config/llm_slots.json` | no matches (exit 1) |
+| Pin tests | `pytest tests/test_llm_slots_model_pins.py -m "not slow" --no-cov` | 3 passed |
 | Black | `black --check --line-length 100 --exclude '(\.workflows-lib\|node_modules)' tests/test_llm_slots_model_pins.py` | pass |
 | Ruff | `ruff check tests/test_llm_slots_model_pins.py` | pass |
 | Mypy | `mypy tests/test_llm_slots_model_pins.py` | pass |
-| Deliberate-break gate | `python scripts/check_deliberate_break.py --pr-body-file …` (PR #273 body) | SKIPPED (no marker) |
-| Gate / gate | commit `d73201110808dc84c41b89e4234c51333f7854d9` statuses API | **success** — [run 52254154962](https://github.com/stranske/Deliverable-Render/actions/runs/52254154962) |
+| Deliberate-break gate | PR #273 body has no deliberate-break marker | SKIPPED |
+| Gate / gate | commit `2df8466c94326a63276ee4ebb26e89caa2f745f1` statuses API | **success** — [run 52255807016](https://github.com/stranske/Deliverable-Render/actions/runs/52255807016) |
+
+**PR #273 body patch (orchestrator):** check `- [ ] Verify the pull request's Gate check passes.` under **Acceptance criteria** after this commit's Gate run is green.

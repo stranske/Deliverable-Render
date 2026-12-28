@@ -13,25 +13,7 @@ CURRENT_SONNET_MODEL = "claude-sonnet-5-6"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 
 
-def test_llm_slots_slot2_uses_current_sonnet_catalog() -> None:
-    slots = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))["slots"]
-    assert slots[1]["name"] == "slot2"
-    assert slots[1]["provider"] == "anthropic"
-    assert slots[1]["model"] == CURRENT_SONNET_MODEL
-
-
-def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
-    """Acceptance: stale sonnet id must not appear without an explicit not-a-pin marker."""
-    for line in LLM_SLOTS_PATH.read_text(encoding="utf-8").splitlines():
-        if STALE_SONNET_MARKER not in line:
-            continue
-        assert (
-            NOT_A_PIN_MARKER in line
-        ), f"{LLM_SLOTS_PATH}: line mentions {STALE_SONNET_MARKER} without {NOT_A_PIN_MARKER!r}"
-
-
-def test_llm_slots_maint77_grep_nf_acceptance() -> None:
-    """Issue #271 acceptance: grep -nF must not emit lines lacking model-pin: not-a-pin."""
+def _grep_lines_mentioning_stale_sonnet() -> list[str]:
     completed = subprocess.run(
         ["grep", "-nF", STALE_SONNET_MARKER, str(LLM_SLOTS_PATH)],
         capture_output=True,
@@ -42,7 +24,33 @@ def test_llm_slots_maint77_grep_nf_acceptance() -> None:
         0,
         1,
     }, f"grep failed: {completed.stderr.strip() or completed.stdout}"
-    for line in completed.stdout.splitlines():
+    return completed.stdout.splitlines()
+
+
+def _assert_stale_sonnet_lines_are_marked_not_a_pin(lines: list[str]) -> None:
+    for line in lines:
         assert (
             NOT_A_PIN_MARKER in line
-        ), f"{LLM_SLOTS_PATH}: grep line lacks {NOT_A_PIN_MARKER!r}: {line!r}"
+        ), f"{LLM_SLOTS_PATH}: line mentions {STALE_SONNET_MARKER} without {NOT_A_PIN_MARKER!r}: {line!r}"
+
+
+def test_llm_slots_slot2_uses_current_sonnet_catalog() -> None:
+    slots = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))["slots"]
+    assert slots[1]["name"] == "slot2"
+    assert slots[1]["provider"] == "anthropic"
+    assert slots[1]["model"] == CURRENT_SONNET_MODEL
+
+
+def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
+    """Acceptance: stale sonnet id must not appear without an explicit not-a-pin marker."""
+    offending = [
+        line
+        for line in LLM_SLOTS_PATH.read_text(encoding="utf-8").splitlines()
+        if STALE_SONNET_MARKER in line
+    ]
+    _assert_stale_sonnet_lines_are_marked_not_a_pin(offending)
+
+
+def test_llm_slots_maint77_grep_nf_acceptance() -> None:
+    """Issue #271 acceptance: grep -nF must not emit lines lacking model-pin: not-a-pin."""
+    _assert_stale_sonnet_lines_are_marked_not_a_pin(_grep_lines_mentioning_stale_sonnet())
