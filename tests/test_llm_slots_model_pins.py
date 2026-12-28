@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -27,3 +28,21 @@ def test_llm_slots_has_no_unmarked_claude_sonnet_5_5() -> None:
         assert (
             NOT_A_PIN_MARKER in line
         ), f"{LLM_SLOTS_PATH}: line mentions {STALE_SONNET_MARKER} without {NOT_A_PIN_MARKER!r}"
+
+
+def test_llm_slots_maint77_grep_nf_acceptance() -> None:
+    """Issue #271 acceptance: grep -nF must not emit lines lacking model-pin: not-a-pin."""
+    completed = subprocess.run(
+        ["grep", "-nF", STALE_SONNET_MARKER, str(LLM_SLOTS_PATH)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode in {
+        0,
+        1,
+    }, f"grep failed: {completed.stderr.strip() or completed.stdout}"
+    for line in completed.stdout.splitlines():
+        assert (
+            NOT_A_PIN_MARKER in line
+        ), f"{LLM_SLOTS_PATH}: grep line lacks {NOT_A_PIN_MARKER!r}: {line!r}"

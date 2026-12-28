@@ -34,4 +34,4 @@ Commits on this branch:
 | Ruff | `ruff check tests/test_llm_slots_model_pins.py` | pass |
 | Mypy | `mypy tests/test_llm_slots_model_pins.py` | pass |
 | Deliberate-break gate | `python scripts/check_deliberate_break.py --pr-body-file …` (PR #273 body) | SKIPPED (no marker) |
-| Gate / gate | commit `3d7cc0940b147f2caec6107c058e851c3310c72b` statuses API | **success** — [run 52252279478](https://github.com/stranske/Deliverable-Render/actions/runs/52252279478) |
+| Gate / gate | commit `d73201110808dc84c41b89e4234c51333f7854d9` statuses API | **success** — [run 52254154962](https://github.com/stranske/Deliverable-Render/actions/runs/52254154962) |
