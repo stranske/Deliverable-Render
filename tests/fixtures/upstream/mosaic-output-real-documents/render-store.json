@@ -79,7 +79,7 @@
         }
       ],
       "name": "Management fee rate",
-      "thesis": "Sources differ. stranske/Doc-Lineage (2025-02-26): 1.55% a year, then 1.35% a year. stranske/Inv-Man-Intake (2025-01-23): 1.7% a year."
+      "thesis": "Sources differ in cross-date comparisons. stranske/Doc-Lineage (2025-02-26): 1.55% a year, then 1.35% a year. stranske/Inv-Man-Intake (2025-01-23): 1.7% a year."
     }
   ],
   "fund": {
