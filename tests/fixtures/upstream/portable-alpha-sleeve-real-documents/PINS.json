@@ -1,0 +1,23 @@
+{
+  "portable-alpha-sleeve-real-documents": {
+    "command": [
+      "python",
+      "-m",
+      "pa_core.interop.sleeve_facts",
+      "--config",
+      "interop/reference_sleeve_study.yml",
+      "--index-facts",
+      "tests/fixtures/upstream/inv-man-intake-real-documents-returns/facts.json",
+      "--seed",
+      "42",
+      "--out",
+      "{output}"
+    ],
+    "commit": "a6a0e18cdc706b36be562fec6835648f485cb4a3",
+    "extras": [],
+    "file": "sleeve-facts.json",
+    "output": "{output}/facts.json",
+    "repo": "stranske/Portable-Alpha-Extension-Model",
+    "sha256": "08b85db02e66007afa4ede298988b5a08ee1e6e1c420c4bf4b17b418c8f6d8b3"
+  }
+}

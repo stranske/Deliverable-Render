@@ -1,0 +1,853 @@
+{
+  "schema_version": "fact-set/v1",
+  "producer": "stranske/Portable-Alpha-Extension-Model",
+  "dictionary_version": "1",
+  "facts": [
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:941183acb1799980c785082d970baacf9141fc4541cc7e171f02f6e103b2a29a",
+      "ontology_key": "sim.annual_return",
+      "entity_ref": "portfolio:reference_sleeve_study.base",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.17185537571590692,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:941183acb1799980c785082d970baacf9141fc4541cc7e171f02f6e103b2a29a",
+        "fact_ref": "var:941183acb1799980c785082d970baacf9141fc4541cc7e171f02f6e103b2a29a",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_return simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:b0afa6355a8a01c8105e52f3ae58bc180b1822ee4bd3091d9bd176cc84d06c9c",
+      "ontology_key": "sim.annual_volatility",
+      "entity_ref": "portfolio:reference_sleeve_study.base",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.06644209634181643,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:b0afa6355a8a01c8105e52f3ae58bc180b1822ee4bd3091d9bd176cc84d06c9c",
+        "fact_ref": "var:b0afa6355a8a01c8105e52f3ae58bc180b1822ee4bd3091d9bd176cc84d06c9c",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_volatility simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:3c64c5871a52e1fdd56458f8cdb6c3fcd8e64cc97f1e524a220c15cd218ea674",
+      "ontology_key": "sim.max_drawdown",
+      "entity_ref": "portfolio:reference_sleeve_study.base",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.07783733365306467,
+      "unit": "ratio",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:3c64c5871a52e1fdd56458f8cdb6c3fcd8e64cc97f1e524a220c15cd218ea674",
+        "fact_ref": "var:3c64c5871a52e1fdd56458f8cdb6c3fcd8e64cc97f1e524a220c15cd218ea674",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.max_drawdown simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:01296f657b49ce160d663325dbb3239a435250113cb0be4ca7e745d4aaa2d177",
+      "ontology_key": "sim.annual_return",
+      "entity_ref": "portfolio:reference_sleeve_study.externalpa",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.10250745158338659,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:01296f657b49ce160d663325dbb3239a435250113cb0be4ca7e745d4aaa2d177",
+        "fact_ref": "var:01296f657b49ce160d663325dbb3239a435250113cb0be4ca7e745d4aaa2d177",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_return simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:5fed3c683c946adf433ea2dd63aab9097c995b661050564df8fb825c02131027",
+      "ontology_key": "sim.annual_volatility",
+      "entity_ref": "portfolio:reference_sleeve_study.externalpa",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.0442100377352993,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:5fed3c683c946adf433ea2dd63aab9097c995b661050564df8fb825c02131027",
+        "fact_ref": "var:5fed3c683c946adf433ea2dd63aab9097c995b661050564df8fb825c02131027",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_volatility simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:8e9bbb117af3b2d03b0a3164ccf1aa29b3e88314198987fb0f724ee8fdfbceea",
+      "ontology_key": "sim.max_drawdown",
+      "entity_ref": "portfolio:reference_sleeve_study.externalpa",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.056721030652752025,
+      "unit": "ratio",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:8e9bbb117af3b2d03b0a3164ccf1aa29b3e88314198987fb0f724ee8fdfbceea",
+        "fact_ref": "var:8e9bbb117af3b2d03b0a3164ccf1aa29b3e88314198987fb0f724ee8fdfbceea",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.max_drawdown simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:6774913c29792cf99374798b304dce657cc5ee36afd2a4a3196e615aa5bf0634",
+      "ontology_key": "sim.annual_return",
+      "entity_ref": "portfolio:reference_sleeve_study.activeext",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.051787291086922815,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:6774913c29792cf99374798b304dce657cc5ee36afd2a4a3196e615aa5bf0634",
+        "fact_ref": "var:6774913c29792cf99374798b304dce657cc5ee36afd2a4a3196e615aa5bf0634",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_return simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:62e7af38b006c360577f0d8c3a34bb4be57026e8073c86dcf9af09f0b3855c9a",
+      "ontology_key": "sim.annual_volatility",
+      "entity_ref": "portfolio:reference_sleeve_study.activeext",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.02210687029416664,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:62e7af38b006c360577f0d8c3a34bb4be57026e8073c86dcf9af09f0b3855c9a",
+        "fact_ref": "var:62e7af38b006c360577f0d8c3a34bb4be57026e8073c86dcf9af09f0b3855c9a",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_volatility simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:b4198887bf1a76dccc8898468e8bb5fccbdf55a5a7a869d7cbac2b303432f837",
+      "ontology_key": "sim.max_drawdown",
+      "entity_ref": "portfolio:reference_sleeve_study.activeext",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.02752959864869231,
+      "unit": "ratio",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:b4198887bf1a76dccc8898468e8bb5fccbdf55a5a7a869d7cbac2b303432f837",
+        "fact_ref": "var:b4198887bf1a76dccc8898468e8bb5fccbdf55a5a7a869d7cbac2b303432f837",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.max_drawdown simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:dbd3a534c13dd93db7552b83e5f48ec114835f0e199535beee3b92fba23bc3b2",
+      "ontology_key": "sim.annual_return",
+      "entity_ref": "portfolio:reference_sleeve_study.internalpa",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.020253625590615165,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:dbd3a534c13dd93db7552b83e5f48ec114835f0e199535beee3b92fba23bc3b2",
+        "fact_ref": "var:dbd3a534c13dd93db7552b83e5f48ec114835f0e199535beee3b92fba23bc3b2",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_return simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:e0758e31272cf168bea47a724c8b0ae74a34281a6a482c852498d0aaf8293218",
+      "ontology_key": "sim.annual_volatility",
+      "entity_ref": "portfolio:reference_sleeve_study.internalpa",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.005003848342590718,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:e0758e31272cf168bea47a724c8b0ae74a34281a6a482c852498d0aaf8293218",
+        "fact_ref": "var:e0758e31272cf168bea47a724c8b0ae74a34281a6a482c852498d0aaf8293218",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_volatility simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:5e601edeb0f5032ded8bc7367081183d38cca11e9e298ea4e25f9051314bb566",
+      "ontology_key": "sim.max_drawdown",
+      "entity_ref": "portfolio:reference_sleeve_study.internalpa",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.005151384388017322,
+      "unit": "ratio",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:5e601edeb0f5032ded8bc7367081183d38cca11e9e298ea4e25f9051314bb566",
+        "fact_ref": "var:5e601edeb0f5032ded8bc7367081183d38cca11e9e298ea4e25f9051314bb566",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.max_drawdown simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:14d7b940a4ee691a15ade2698f5545e5ccdee7a0c2c318cc3f8db008bfbd2a8f",
+      "ontology_key": "sim.annual_return",
+      "entity_ref": "portfolio:reference_sleeve_study.internalbeta",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.008401973501946935,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:14d7b940a4ee691a15ade2698f5545e5ccdee7a0c2c318cc3f8db008bfbd2a8f",
+        "fact_ref": "var:14d7b940a4ee691a15ade2698f5545e5ccdee7a0c2c318cc3f8db008bfbd2a8f",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_return simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:072ad9cba9b386694cd3de392b776f31b804f336d8ed82750e18a486e003ee20",
+      "ontology_key": "sim.annual_volatility",
+      "entity_ref": "portfolio:reference_sleeve_study.internalbeta",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.003964389064108036,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:072ad9cba9b386694cd3de392b776f31b804f336d8ed82750e18a486e003ee20",
+        "fact_ref": "var:072ad9cba9b386694cd3de392b776f31b804f336d8ed82750e18a486e003ee20",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_volatility simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:2dd7584e1d71991155197b751cf79de3a055f5b4ccb9c6810d12ea8ca28b7bb7",
+      "ontology_key": "sim.max_drawdown",
+      "entity_ref": "portfolio:reference_sleeve_study.internalbeta",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.005202852974047323,
+      "unit": "ratio",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:2dd7584e1d71991155197b751cf79de3a055f5b4ccb9c6810d12ea8ca28b7bb7",
+        "fact_ref": "var:2dd7584e1d71991155197b751cf79de3a055f5b4ccb9c6810d12ea8ca28b7bb7",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.max_drawdown simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:e10aa26a72bd37a1bab5d41a640976c71dbf2c80e1d01aa89a463783eb27a0c7",
+      "ontology_key": "sim.annual_return",
+      "entity_ref": "portfolio:reference_sleeve_study.total",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.192176810168442,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:e10aa26a72bd37a1bab5d41a640976c71dbf2c80e1d01aa89a463783eb27a0c7",
+        "fact_ref": "var:e10aa26a72bd37a1bab5d41a640976c71dbf2c80e1d01aa89a463783eb27a0c7",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_return simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:d09ef77b9bcf989afd7ddf7cc51a49a319f755cd23629a344430bd47de03a23e",
+      "ontology_key": "sim.annual_volatility",
+      "entity_ref": "portfolio:reference_sleeve_study.total",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.07058785372293885,
+      "unit": "ratio_per_year",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:d09ef77b9bcf989afd7ddf7cc51a49a319f755cd23629a344430bd47de03a23e",
+        "fact_ref": "var:d09ef77b9bcf989afd7ddf7cc51a49a319f755cd23629a344430bd47de03a23e",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.annual_volatility simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    },
+    {
+      "schema_version": "tracked-variable/v1",
+      "variable_id": "var:da1aebd24c3506c0d2f51261b7e33c62f6b7c7bff0df7d62133d607eaf5f3328",
+      "ontology_key": "sim.max_drawdown",
+      "entity_ref": "portfolio:reference_sleeve_study.total",
+      "document_id": "document:daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+      "frequency": "M",
+      "simulation": {
+        "config_sha256": "a078a1f9f985a3da9ac535adfe2686d12212621b79a4a59e879dabe68c04d645",
+        "seed": 42,
+        "n_simulations": 500,
+        "n_months": 12
+      },
+      "value": 0.0816560851884689,
+      "unit": "ratio",
+      "status": "asserted",
+      "provenance": {
+        "document": {
+          "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe"
+        },
+        "mirror": {}
+      },
+      "evidence": {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev:var:da1aebd24c3506c0d2f51261b7e33c62f6b7c7bff0df7d62133d607eaf5f3328",
+        "fact_ref": "var:da1aebd24c3506c0d2f51261b7e33c62f6b7c7bff0df7d62133d607eaf5f3328",
+        "source_id": "daa0d4dbcb69da3dfc8147d16a65c15cb93841b9a71b0ea041b6c871c78e32fe",
+        "method": "computed",
+        "excerpt": "sim.max_drawdown simulated by pa_core.interop.sleeve_facts from 12 perf.period_return facts",
+        "locator": {
+          "fact_refs": [
+            "var:73460e6fe960e6f98f80cee305ba7dd292e809869a8cb75c3983c260a17789b0",
+            "var:66b5a53410b8f6ddd127bcf865d661689bbe7847e8af84f7ad0a08a8b8ac6725",
+            "var:91e15595e8f2cdeec94502dc8ffe3487d9ff9ca74647c10b4e10d421e52f8e50",
+            "var:7741a454dd2f8b000d35b26adef3431c16d5ba26a7818bd5cc5c1f92f125c497",
+            "var:1f4ce43424aa254e8c3a6c1584279e1b9fcc7b048b3b80a0df358622e3fd8135",
+            "var:56f5f3451ca23fe1f0b5cabc7566e33eab75c41317e46ad4d69e6c7ed0dc44ea",
+            "var:17ab182b91fa62d1cad2e92eb9a00c9f522a79f7da8d4d32a32354e70ad73ac5",
+            "var:f6ddd9602354704863465b5f0e640342b715b6694d15f81d1cf1dd8713341403",
+            "var:0f0374fb0ad9a206839c76fee86e2f06e786483c5b177055d5f970f7cb09bf40",
+            "var:dc8d9f6828eedccb2ee8ebb9aa9fb995034fb8d974a4b08b3718580608e0c8d3",
+            "var:539bd62a27932a7493fd83a5a8bca37a03390628af41c22cb7461cd7279cda03",
+            "var:f3f68a4545f40dbcd860f8c312047427ba8fce82b5061b8ce97d9b7515b12143"
+          ]
+        }
+      }
+    }
+  ]
+}

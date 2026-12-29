@@ -15,20 +15,30 @@ from deliverable_render.store import Document, EvidencePointer, Record, Store, S
 FACT_SET_SCHEMA_VERSION = "fact-set/v1"
 TRACKED_VARIABLE_SCHEMA_VERSION = "tracked-variable/v1"
 SECTION_NAME = "Return statistics"
+SLEEVE_SECTION_NAME = "Sleeve study"
 METRIC_LABELS: dict[str, str] = {
     "perf.annual_return": "Annual return",
     "perf.annual_volatility": "Annual volatility",
     "perf.max_drawdown": "Maximum drawdown",
+    "sim.annual_return": "Simulated annual return",
+    "sim.annual_volatility": "Simulated annual volatility",
+    "sim.max_drawdown": "Simulated maximum drawdown (worst path)",
 }
 METRIC_CANONICAL_UNITS: dict[str, str] = {
     "perf.annual_return": "ratio_per_year",
     "perf.annual_volatility": "ratio_per_year",
     "perf.max_drawdown": "ratio",
+    "sim.annual_return": "ratio_per_year",
+    "sim.annual_volatility": "ratio_per_year",
+    "sim.max_drawdown": "ratio",
 }
 METRIC_SIGN_RULES: dict[str, str] = {
     "perf.annual_return": "any",
     "perf.annual_volatility": "non_negative",
     "perf.max_drawdown": "non_negative",
+    "sim.annual_return": "any",
+    "sim.annual_volatility": "non_negative",
+    "sim.max_drawdown": "non_negative",
 }
 
 
@@ -76,6 +86,18 @@ def _mapping(value: Any, field: str) -> dict[str, Any]:
 def _nonempty_str(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise StoreValidationError(f"{field} must be a nonempty string")
+    return value
+
+
+def _positive_int(value: Any, field: str) -> int:
+    if type(value) is not int or value <= 0:
+        raise StoreValidationError(f"{field} must be a positive integer")
+    return value
+
+
+def _nonnegative_int(value: Any, field: str) -> int:
+    if type(value) is not int or value < 0:
+        raise StoreValidationError(f"{field} must be a nonnegative integer")
     return value
 
 
@@ -248,10 +270,26 @@ def adapt_metric_facts(
 
         variable_id = _nonempty_str(fact.get("variable_id"), f"{prefix}.variable_id")
         entity_ref = _nonempty_str(fact.get("entity_ref"), f"{prefix}.entity_ref")
-        window_start = _nonempty_str(fact.get("window_start"), f"{prefix}.window_start")
-        window_end = _nonempty_str(fact.get("window_end"), f"{prefix}.window_end")
-        return_basis = _return_basis(fact.get("return_basis"), f"{prefix}.return_basis")
-        currency = _currency_code(fact.get("currency"), f"{prefix}.currency")
+        is_simulated = ontology_key.startswith("sim.")
+        simulation_spec: tuple[int, int, int] | None = None
+        window_start = ""
+        window_end = ""
+        return_basis = ""
+        currency = ""
+        if is_simulated:
+            simulation = _mapping(fact.get("simulation"), f"{prefix}.simulation")
+            simulation_spec = (
+                _positive_int(
+                    simulation.get("n_simulations"), f"{prefix}.simulation.n_simulations"
+                ),
+                _positive_int(simulation.get("n_months"), f"{prefix}.simulation.n_months"),
+                _nonnegative_int(simulation.get("seed"), f"{prefix}.simulation.seed"),
+            )
+        else:
+            window_start = _nonempty_str(fact.get("window_start"), f"{prefix}.window_start")
+            window_end = _nonempty_str(fact.get("window_end"), f"{prefix}.window_end")
+            return_basis = _return_basis(fact.get("return_basis"), f"{prefix}.return_basis")
+            currency = _currency_code(fact.get("currency"), f"{prefix}.currency")
         value = _finite_number(fact.get("value"), f"{prefix}.value")
         _validate_metric_unit_and_sign(ontology_key, fact.get("unit"), value, prefix)
 
@@ -440,24 +478,32 @@ def adapt_metric_facts(
             if input_frequencies == {"M"} and metric_frequency in (None, "M")
             else "returns"
         )
-        window_label, whole_years = _window_label(window_start, window_end)
-        annualised = (
-            ", annualised"
-            if METRIC_CANONICAL_UNITS[ontology_key] == "ratio_per_year"
-            and _spans_more_than_one_year(window_start, window_end)
-            else ""
-        )
-        basis_phrase = "net" if return_basis == "net" else "gross"
-        metric_text = (
-            f"{label}, {window_label}{annualised}, {basis_phrase} of fees, {currency}: "
-            f"{value:.2%} ({len(pointers)} {returns_label})"
-        )
+        if simulation_spec is not None:
+            n_simulations, n_months, seed = simulation_spec
+            period = f"simulated: {n_simulations} paths x {n_months} months, seed {seed}"
+            section = SLEEVE_SECTION_NAME
+            metric_text = f"{label}: {value:.2%} (calibrated on {len(pointers)} {returns_label})"
+        else:
+            window_label, whole_years = _window_label(window_start, window_end)
+            annualised = (
+                ", annualised"
+                if METRIC_CANONICAL_UNITS[ontology_key] == "ratio_per_year"
+                and _spans_more_than_one_year(window_start, window_end)
+                else ""
+            )
+            basis_phrase = "net" if return_basis == "net" else "gross"
+            period = f"{window_start} to {window_end}"
+            section = SECTION_NAME
+            metric_text = (
+                f"{label}, {window_label}{annualised}, {basis_phrase} of fees, {currency}: "
+                f"{value:.2%} ({len(pointers)} {returns_label})"
+            )
         records.append(
             Record(
                 record_id=variable_id,
                 entity_ref=entity_ref,
-                period=f"{window_start} to {window_end}",
-                section=SECTION_NAME,
+                period=period,
+                section=section,
                 text=metric_text,
                 evidence=tuple(pointers),
             )

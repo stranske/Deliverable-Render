@@ -17,6 +17,12 @@
       "stage": "real_documents",
       "upstream": "stranske/Trend_Model_Project",
       "test": "tests/store/test_join_trend_metrics_real_documents.py::test_real_document_metrics_link_every_return_page"
+    },
+    {
+      "id": "P1R",
+      "stage": "real_documents",
+      "upstream": "stranske/Portable-Alpha-Extension-Model",
+      "test": "tests/store/test_join_portable_alpha_sleeve_real_documents.py::test_real_document_sleeve_study_links_every_index_return_page"
     }
   ]
 }
