@@ -105,6 +105,19 @@ def test_fallback_marker_parses_split_test_file_and_test_name() -> None:
     assert spec.break_file == "src/pkg/module.py"
 
 
+def test_infer_break_file_ignore_extras_targets_pa_core_config() -> None:
+    """Regression: Workflows#4338 handler must resolve pa_core/config.py from PR prose."""
+
+    markdown = """
+#### Acceptance criteria
+- [x] Named test: `tests/pa_core/test_config.py::test_extra_fields_ignored` passes.
+- [x] Deliberate-break: ignore extras in `pa_core/config.py:42`, confirm named test fails, revert.
+"""
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.break_file == "pa_core/config.py"
+
+
 def test_issue_242_acceptance_prose_parses_deliberate_break_fallback() -> None:
     markdown = """
 #### Acceptance criteria
