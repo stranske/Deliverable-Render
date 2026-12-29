@@ -46,13 +46,13 @@ pathspec==1.1.1
     #   mypy
 pillow==13.0.0
     # via python-pptx
-platformdirs==4.14.9
+platformdirs==4.16.0
     # via black
 pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pytest==9.2.0
     # via
@@ -72,7 +72,7 @@ referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-rpds-py==2026.9.1
+rpds-py==2026.12.2
     # via
     #   jsonschema
     #   referencing
@@ -87,5 +87,5 @@ typing-extensions==4.16.0
     #   python-pptx
 wheel==0.48.0
     # via deliverable-render (pyproject.toml)
-xlsxwriter==3.3.5
+xlsxwriter==3.3.7
     # via python-pptx
