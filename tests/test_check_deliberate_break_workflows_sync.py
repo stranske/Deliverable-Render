@@ -30,6 +30,9 @@ def _fetch_workflows_main_script() -> bytes:
 def test_check_deliberate_break_matches_workflows_main_byte_for_byte() -> None:
     """Acceptance for Deliverable-Render#253: no local drift on the exact-sync script."""
 
+    if not (_REPO_ROOT / ".git").is_dir():
+        pytest.fail("workflows sync parity requires a full git checkout")
+
     remote = _fetch_workflows_main_script()
     local = _LOCAL_SCRIPT.read_bytes()
     assert remote == local
