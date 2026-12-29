@@ -54,15 +54,17 @@ EXPECTED_OTHER_MONTHS = {
 
 
 class _RecordRowLinks(HTMLParser):
-    """Collect rendered record-row hrefs grouped by record ID."""
+    """Collect rendered record-row cells and hrefs grouped by record ID."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.links_by_record: dict[str, list[str]] = {}
+        self.cells_by_record: dict[str, list[str]] = {}
         self._in_record_row = False
         self._in_row_header = False
         self._current_record_id: str | None = None
         self._header_parts: list[str] = []
+        self._cell_parts: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = dict(attrs)
@@ -75,6 +77,8 @@ class _RecordRowLinks(HTMLParser):
         if tag == "th" and attr_map.get("scope") == "row":
             self._in_row_header = True
             self._header_parts = []
+        elif tag == "td" and self._current_record_id is not None:
+            self._cell_parts = []
         elif tag == "a" and self._current_record_id is not None:
             href = attr_map.get("href")
             if href is not None:
@@ -83,13 +87,19 @@ class _RecordRowLinks(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._in_row_header:
             self._header_parts.append(data)
+        if self._cell_parts is not None:
+            self._cell_parts.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "th" and self._in_row_header:
             record_id = "".join(self._header_parts).strip()
             self._current_record_id = record_id
             self.links_by_record.setdefault(record_id, [])
+            self.cells_by_record.setdefault(record_id, [])
             self._in_row_header = False
+        elif tag == "td" and self._cell_parts is not None and self._current_record_id is not None:
+            self.cells_by_record[self._current_record_id].append("".join(self._cell_parts).strip())
+            self._cell_parts = None
         elif tag == "tr" and self._in_record_row:
             self._in_record_row = False
             self._current_record_id = None
@@ -119,17 +129,22 @@ def _render_and_verify_sleeve_study(sleeve_facts_path: Path) -> None:
     assert len(store.records) > 0
 
     records_by_agent: dict[str, list[str]] = defaultdict(list)
+    labels_by_agent: dict[str, set[str]] = defaultdict(set)
     for record in store.records:
         records_by_agent[record.entity_ref].append(record.record_id)
         assert record.section == "Sleeve study"
+        assert record.period == "simulated: 500 paths x 12 months, seed 42"
         assert record.period.endswith("seed 42")
         expected_label = label_by_record_id[record.record_id]
+        labels_by_agent[record.entity_ref].add(expected_label)
         assert record.text.startswith(f"{expected_label}: ")
         assert record.text.endswith("(calibrated on 12 monthly returns)")
 
     assert len(records_by_agent) >= 1
-    for agent_records in records_by_agent.values():
+    expected_label_set = set(EXPECTED_LABELS_BY_KEY.values())
+    for agent, agent_records in records_by_agent.items():
         assert len(agent_records) == 3
+        assert labels_by_agent[agent] == expected_label_set
 
     html = render_html(
         store,
@@ -145,9 +160,17 @@ def _render_and_verify_sleeve_study(sleeve_facts_path: Path) -> None:
     parser.feed(html)
     record_ids = {record.record_id for record in store.records}
     assert set(parser.links_by_record) == record_ids
+    assert set(parser.cells_by_record) == record_ids
 
-    for record_id in record_ids:
-        hrefs = parser.links_by_record[record_id]
+    for record in store.records:
+        cells = parser.cells_by_record[record.record_id]
+        assert cells[:4] == [
+            record.entity_ref,
+            "simulated: 500 paths x 12 months, seed 42",
+            "Sleeve study",
+            record.text,
+        ]
+        hrefs = parser.links_by_record[record.record_id]
         assert len(hrefs) == 12
         april = [href for href in hrefs if href.endswith(APRIL_LINK_SUFFIX)]
         assert len(april) == 1
@@ -211,45 +234,83 @@ def test_unknown_fact_ref_in_sleeve_facts_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("mutate", "match"),
+    ("fact_index", "mutate", "match"),
     [
         (
+            0,
             lambda fact: fact.pop("simulation"),
             r"metrics\.facts\[0\]\.simulation must be a JSON object",
         ),
         (
+            0,
             lambda fact: fact["simulation"].update({"n_simulations": 0}),
             r"metrics\.facts\[0\]\.simulation\.n_simulations must be a positive integer",
         ),
         (
+            0,
             lambda fact: fact["simulation"].update({"n_simulations": True}),
             r"metrics\.facts\[0\]\.simulation\.n_simulations must be a positive integer",
         ),
         (
+            0,
+            lambda fact: fact["simulation"].update({"n_months": 0}),
+            r"metrics\.facts\[0\]\.simulation\.n_months must be a positive integer",
+        ),
+        (
+            0,
             lambda fact: fact["simulation"].update({"n_months": -12}),
             r"metrics\.facts\[0\]\.simulation\.n_months must be a positive integer",
         ),
         (
+            0,
+            lambda fact: fact["simulation"].update({"n_months": True}),
+            r"metrics\.facts\[0\]\.simulation\.n_months must be a positive integer",
+        ),
+        (
+            0,
             lambda fact: fact["simulation"].update({"seed": -1}),
             r"metrics\.facts\[0\]\.simulation\.seed must be a nonnegative integer",
         ),
         (
+            0,
             lambda fact: fact["simulation"].update({"seed": False}),
             r"metrics\.facts\[0\]\.simulation\.seed must be a nonnegative integer",
         ),
         (
+            0,
+            lambda fact: fact["simulation"].pop("seed"),
+            r"metrics\.facts\[0\]\.simulation\.seed must be a nonnegative integer",
+        ),
+        (
+            0,
             lambda fact: fact.update({"unit": "percent_per_year"}),
             r"metrics\.facts\[0\]\.unit.*sim\.annual_return.*canonical_unit",
+        ),
+        (
+            1,
+            lambda fact: fact.update({"value": -0.05}),
+            r"metrics\.facts\[1\]\.value must be non-negative.*sim\.annual_volatility",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"unit": "ratio_per_year"}),
+            r"metrics\.facts\[2\]\.unit.*sim\.max_drawdown.*canonical_unit",
+        ),
+        (
+            2,
+            lambda fact: fact.update({"value": -0.01}),
+            r"metrics\.facts\[2\]\.value must be non-negative.*sim\.max_drawdown",
         ),
     ],
 )
 def test_invalid_simulation_metadata_or_unit_is_refused(
     tmp_path: Path,
+    fact_index: int,
     mutate: Any,
     match: str,
 ) -> None:
     payload = _load(SLEEVE_FACTS_PATH)
-    mutate(payload["facts"][0])
+    mutate(payload["facts"][fact_index])
     broken_path = tmp_path / "sleeve-facts-invalid.json"
     _write_json(broken_path, payload)
 
@@ -257,12 +318,18 @@ def test_invalid_simulation_metadata_or_unit_is_refused(
         adapt_metric_facts(broken_path, RETURNS_PATH, DOCUMENT_ROOT)
 
 
-def test_zero_seed_is_accepted_for_sleeve_facts(tmp_path: Path) -> None:
+def test_zero_seed_and_negative_annual_return_are_accepted(tmp_path: Path) -> None:
     payload = _load(SLEEVE_FACTS_PATH)
+    payload["facts"][0]["value"] = -0.0425
     for fact in payload["facts"]:
         fact["simulation"]["seed"] = 0
     zero_seed_path = tmp_path / "sleeve-facts-seed-0.json"
     _write_json(zero_seed_path, payload)
 
     store = adapt_metric_facts(zero_seed_path, RETURNS_PATH, DOCUMENT_ROOT)
-    assert all(record.period.endswith("seed 0") for record in store.records)
+    assert all(
+        record.period == "simulated: 500 paths x 12 months, seed 0" for record in store.records
+    )
+    assert store.records[0].text == (
+        "Simulated annual return: -4.25% (calibrated on 12 monthly returns)"
+    )
