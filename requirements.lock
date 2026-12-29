@@ -13,7 +13,9 @@ click==8.5.1
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 coverage==7.18.0
-    # via pytest-cov
+    # via
+    #   -c (workspace)
+    #   pytest-cov
 iniconfig==2.3.1
     # via pytest
 jsonschema==4.26.0
