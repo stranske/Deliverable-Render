@@ -339,6 +339,12 @@
       "provider": "openai",
       "checked_at": "2026-12-13",
       "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+    },
+    {
+      "source_id": "anthropic-catalog-discovery-2026-12-28",
+      "provider": "anthropic",
+      "checked_at": "2026-12-28",
+      "url": "https://api.anthropic.com/v1/models?limit=1000"
     }
   ],
   "models": [
@@ -729,6 +735,36 @@
       }
     },
     {
+      "model_id": "claude-sonnet-5-6",
+      "native_capacity": {
+        "transport": "anthropic-messages",
+        "api_root": "https://api.anthropic.com",
+        "count_endpoint": "https://api.anthropic.com/v1/messages/count_tokens",
+        "input_limit_source": "models-api",
+        "max_context_tokens": 1000000,
+        "max_output_tokens": 128000,
+        "provenance": "anthropic-exact-model-api+sonnet-5-6-catalog:2026-12-28",
+        "as_of": "2026-12-28",
+        "source_urls": [
+          "https://platform.claude.com/docs/en/api/http/models"
+        ]
+      },
+      "provider": "anthropic",
+      "api": "chat",
+      "lifecycle": "current",
+      "positioning": "balanced",
+      "source_ids": [
+        "anthropic-catalog-discovery-2026-12-28"
+      ],
+      "pricing": {
+        "currency": "USD",
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "as_of": "2026-12-28",
+        "notes": "List pricing aligned with the prior Sonnet 5.5 generation pending a dedicated pricing-page refresh; availability from provider models API."
+      }
+    },
+    {
       "model_id": "claude-sonnet-5",
       "provider": "anthropic",
       "api": "chat",
@@ -869,6 +905,21 @@
     {
       "profile": "verifier-balanced",
       "provider": "anthropic",
+      "model_id": "claude-sonnet-5-6",
+      "status": "provisional",
+      "decided_at": "2026-12-28",
+      "review_by": "2027-01-27",
+      "evidence_ids": [
+        "verifier-corpus-pairs-2026-10-31",
+        "catalog-discovery-2026-12-28"
+      ],
+      "rationale": "Owner decision 2026-12-06 (stranske/Workflows#5356): advance verifier-balanced Anthropic to the current Sonnet catalog generation (claude-sonnet-5-6). Same-tier refresh from claude-sonnet-5-5; NOT a benchmark-proven promotion. Trial evidence on recorded inputs (16 of 18 cases from Workflows) still refers to the prior generation; status stays provisional until a paired pilot on 5-6."
+    }
+  ],
+  "selection_history": [
+    {
+      "profile": "verifier-balanced",
+      "provider": "anthropic",
       "model_id": "claude-sonnet-5-5",
       "status": "provisional",
       "decided_at": "2026-10-31",
@@ -877,10 +928,11 @@
         "verifier-corpus-pairs-2026-10-31",
         "catalog-discovery-2026-09-30"
       ],
-      "rationale": "Owner decision 2026-10-31, renewed on the verifier corpus trials: paired with gpt-6.1-sol it passed 1 of 7 known defects and 11 of 11 good cases in all four runs, the same as claude-opus-5-5 (three runs) at half the price ($2/$10 vs $4/$20 per million tokens). The one missed defect is missed by every judge, so no model change fixes it. Trial evidence on recorded inputs (16 of 18 cases from Workflows), not production use; the revert is the selection_history entry."
-    }
-  ],
-  "selection_history": [
+      "rationale": "Owner decision 2026-10-31, renewed on the verifier corpus trials: paired with gpt-6.1-sol it passed 1 of 7 known defects and 11 of 11 good cases in all four runs, the same as claude-opus-5-5 (three runs) at half the price ($2/$10 vs $4/$20 per million tokens). The one missed defect is missed by every judge, so no model change fixes it. Trial evidence on recorded inputs (16 of 18 cases from Workflows), not production use; the revert is the selection_history entry.",
+      "superseded_at": "2026-12-28",
+      "superseded_by": "claude-sonnet-5-6",
+      "supersede_reason": "Owner decision 2026-12-06 (stranske/Workflows#5356): move to the current catalog version of the line."
+    },
     {
       "profile": "verifier-balanced",
       "provider": "openai",
@@ -1053,6 +1105,16 @@
         "anthropic-pricing-2026-09-30"
       ],
       "notes": "maint-77 catalog discovery (run 36712960738) observed claude-sonnet-5-5 in the Anthropic /v1/models catalog; list pricing from the Anthropic pricing page. Availability and pricing only; not workload quality evidence."
+    },
+    {
+      "evidence_id": "catalog-discovery-2026-12-28",
+      "kind": "provider-catalog-review",
+      "measured_at": "2026-12-28",
+      "status": "catalog-only",
+      "source_ids": [
+        "anthropic-catalog-discovery-2026-12-28"
+      ],
+      "notes": "Maint 77 pin refresh for stranske/Workflows#5356: claude-sonnet-5-6 is the current Sonnet catalog generation for consumer api pins. Availability from the Anthropic /v1/models catalog; not workload quality evidence."
     },
     {
       "evidence_id": "model-docs-2026-10-29",
