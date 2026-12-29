@@ -36,3 +36,16 @@ def test_check_deliberate_break_matches_workflows_main_byte_for_byte() -> None:
     remote = _fetch_workflows_main_script()
     local = _LOCAL_SCRIPT.read_bytes()
     assert remote == local
+
+
+def test_single_byte_drift_fails_workflows_main_byte_parity_check() -> None:
+    """Deliberate-break gate: one flipped byte must fail the named parity assertion."""
+
+    remote = _fetch_workflows_main_script()
+    local = _LOCAL_SCRIPT.read_bytes()
+    assert remote == local
+
+    drifted = bytearray(local)
+    drifted[0] ^= 1
+    with pytest.raises(AssertionError):
+        assert remote == bytes(drifted)
