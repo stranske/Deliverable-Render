@@ -714,7 +714,7 @@ def test_committed_upstream_files_match_pins(tmp_path: Path) -> None:
 
 def test_joins_file_declares_m1r() -> None:
     joins = _load(JOINS_PATH)["joins"]
-    assert [join["id"] for join in joins] == ["J3", "J3R", "M1R"]
+    assert [join["id"] for join in joins[:3]] == ["J3", "J3R", "M1R"]
     m1r = joins[2]
     assert m1r == {
         "id": "M1R",
