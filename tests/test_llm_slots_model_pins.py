@@ -98,8 +98,6 @@ def test_issue_271_gate_acceptance_uses_gate_commit_status() -> None:
     assert f"context: '{ISSUE_271_GATE_COMMIT_STATUS}'" in workflow_text
     # Commit status context is distinct from the check-run name `summary`.
     assert not readiness._is_summary_check_name(ISSUE_271_GATE_COMMIT_STATUS)
-    conclusions = {ISSUE_271_GATE_COMMIT_STATUS: "success"}
-    assert conclusions[ISSUE_271_GATE_COMMIT_STATUS] == "success"
 
 
 def test_llm_slots_slot2_pin_has_no_blocking_registry_findings() -> None:
