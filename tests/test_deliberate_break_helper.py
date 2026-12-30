@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import pytest
 from scripts import check_deliberate_break
 from scripts.check_deliberate_break import (
+    _acceptance_criteria,
     _assertion_diff_lines,
+    _extract_fallback_test_name,
     _fallback_marker,
     _fallback_named_test_line,
     _parse_pytest_node_id_in_backticks,
@@ -437,6 +439,56 @@ def test_fallback_named_test_line_matches_exact_identifier() -> None:
 """
     break_line = "Deliberate-break: confirm `test_alpha` fails."
     assert _fallback_named_test_line(section, break_line).endswith("`tests/a_test.py::test_alpha`.")
+
+
+def test_acceptance_criteria_ignores_conflicting_prose_after_auto_status_summary_end() -> None:
+    markdown = """\
+## Acceptance criteria
+- [x] Named test: `tests/foo/test_bar.py::test_before_cutoff` passes.
+- [x] Deliberate-break: break `src/pkg/module.py`, revert, confirm named test fails.
+<!-- auto-status-summary:end -->
+- [x] Named test: `tests/other/test_wrong.py::test_after_cutoff` passes.
+- [x] Deliberate-break: break `src/other/wrong.py`, revert.
+"""
+    section = _acceptance_criteria(markdown)
+    assert "test_after_cutoff" not in section
+    assert "wrong.py" not in section
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.test_id == "tests/foo/test_bar.py::test_before_cutoff"
+    assert spec.break_file == "src/pkg/module.py"
+
+
+def test_parse_deliberate_break_spec_returns_explicit_marker_after_auto_status_summary_end() -> (
+    None
+):
+    markdown = """\
+## Acceptance criteria
+- [x] Named test: `tests/foo/test_bar.py::test_ignored` passes.
+<!-- auto-status-summary:end -->
+<!-- deliberate-break: test=tests/foo/test_bar.py::test_from_marker test-file=tests/foo/test_bar.py break-file=src/pkg/module.py -->
+"""
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.test_id == "tests/foo/test_bar.py::test_from_marker"
+    assert spec.test_file == "tests/foo/test_bar.py"
+    assert spec.break_file == "src/pkg/module.py"
+
+
+def test_extract_fallback_test_name_returns_bracketed_name_with_file_elsewhere_on_line() -> None:
+    named_line = (
+        "Named test: `test_case[value]` in `tests/foo/test_bar.py` passes after deliberate-break."
+    )
+    assert _extract_fallback_test_name(named_line) == "test_case[value]"
+    markdown = f"""\
+## Acceptance criteria
+- [x] {named_line}
+- [x] Deliberate-break: break `src/pkg/module.py`, revert, confirm named test fails.
+"""
+    spec = parse_deliberate_break_spec(markdown)
+    assert spec is not None
+    assert spec.test_id == "tests/foo/test_bar.py::test_case[value]"
+    assert spec.test_file == "tests/foo/test_bar.py"
 
 
 def test_parse_deliberate_break_spec_keeps_parameterized_node_id() -> None:
