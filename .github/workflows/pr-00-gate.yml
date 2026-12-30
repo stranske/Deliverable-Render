@@ -450,6 +450,12 @@ jobs:
               echo "::warning::Project install failed; the named test may not be importable."
             fi
           fi
+      - name: Run deliberate-break helper regression tests
+        if: ${{ hashFiles('scripts/check_deliberate_break.py') != '' }}
+        run: >-
+          pytest tests/test_deliberate_break_helper.py
+          tests/test_check_deliberate_break_workflows_sync.py
+          -m 'not slow' --no-cov
       # Consumer repos intentionally omit Workflows-specific
       # check_gate_diff_quality.py; only check_deliberate_break.py is synced.
       - name: Check deliberate-break acceptance criterion
