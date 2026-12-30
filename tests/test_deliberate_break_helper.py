@@ -252,7 +252,16 @@ def test_tamper_check_reports_assertion_dropped_from_existing_test(
 def test_tamper_check_reports_module_level_assertion_removed_with_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Regression for #286: blanket new-test exemption must not clear module-level removals."""
+    """Regression for #286: blanket new-test exemption must not clear module-level removals.
+
+    Merged PR #247 returned ``[]`` from ``_changed_assertions`` whenever the deliberate-break
+    test was new and existing tests kept assertion counts, which hid module-level removals.
+    This test fails on that script revision and passes with lineno-aware exemptions.
+
+    Verified locally:
+    ``git show df6ca5c:scripts/check_deliberate_break.py > scripts/check_deliberate_break.py``
+    then ``python -m pytest`` this case (expect failure); restore HEAD and re-run (expect pass).
+    """
 
     base = f"{OLD}\n\ndef test_existing():\n    assert True\n"
     head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    assert True\n"
