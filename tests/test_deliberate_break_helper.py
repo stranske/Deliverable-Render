@@ -278,6 +278,27 @@ def test_tamper_check_reports_module_level_assertion_removed_with_new_test(
     assert removed == [f"-{OLD}"]
 
 
+def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #286: lineno-aware exempts must not clear nested-def removals."""
+
+    nested_old = f"        {OLD}"
+    base = f"def test_existing():\n    def inner():\n{nested_old}\n    inner()\n"
+    head = f"def test_existing():\n    def inner():\n        pass\n    inner()\n\n\ndef {_NEW_TEST}():\n    assert True\n"
+    nested_diff = f"@@ -3 +3 @@\n-{nested_old}\n+        pass\n"
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=nested_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-{nested_old}"]
+
+
 @pytest.mark.skipif(
     not hasattr(check_deliberate_break, "_verbatim_assertion_added_elsewhere"),
     reason="count-preserving assertion moves; pending stranske/Workflows main",
