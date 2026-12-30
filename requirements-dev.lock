@@ -10,7 +10,7 @@ black==26.12.0
     # via deliverable-render (pyproject.toml)
 click==8.3.1
     # via black
-coverage==7.18.0
+coverage==7.18.1
     # via
     #   -c (workspace)
     #   pytest-cov
