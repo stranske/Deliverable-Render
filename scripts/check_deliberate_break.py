@@ -1357,6 +1357,72 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
     return removed_with_lineno
 
 
+def _function_name_for_lineno(lineno: int, ranges: dict[str, tuple[int, int]]) -> str | None:
+    for name, (start, end) in ranges.items():
+        if start <= lineno <= end:
+            return name
+    return None
+
+
+def _added_assertion_text_by_function(
+    diff_text: str, head_source: str | None
+) -> dict[str, list[str]]:
+    """Map each test function to assertion source lines added on HEAD in ``diff_text``."""
+
+    head_ranges = _test_function_line_ranges(head_source)
+    added: dict[str, list[str]] = {}
+    head_line = 0
+    for line in diff_text.splitlines():
+        if line.startswith("@@"):
+            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?", line)
+            if match:
+                head_line = int(match.group(2))
+            continue
+        if line.startswith("-") and not line.startswith("---"):
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            if ASSERTION_DIFF_RE.search(line):
+                function_name = _function_name_for_lineno(head_line, head_ranges)
+                if function_name:
+                    added.setdefault(function_name, []).append(line[1:].strip())
+            head_line += 1
+            continue
+        if line.startswith(" "):
+            head_line += 1
+    return added
+
+
+def _verbatim_assertion_added_elsewhere(
+    removed_line: str,
+    source_function: str,
+    diff_text: str,
+    head_source: str | None,
+) -> bool:
+    """Return True when the same assertion text is added in another test function."""
+
+    removed_text = removed_line.lstrip("-").strip()
+    head_ranges = _test_function_line_ranges(head_source)
+    head_line = 0
+    for line in diff_text.splitlines():
+        if line.startswith("@@"):
+            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?", line)
+            if match:
+                head_line = int(match.group(2))
+            continue
+        if line.startswith("-") and not line.startswith("---"):
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            if ASSERTION_DIFF_RE.search(line) and line[1:].strip() == removed_text:
+                function_name = _function_name_for_lineno(head_line, head_ranges)
+                if function_name != source_function:
+                    return True
+            head_line += 1
+            continue
+        if line.startswith(" "):
+            head_line += 1
+    return False
+
+
 def _test_function_line_ranges(source: str | None) -> dict[str, tuple[int, int]]:
     """Map tracked test functions to inclusive (start, end) line ranges of their direct body."""
 
@@ -1449,8 +1515,10 @@ def _changed_assertions(
     """Keep the legacy body argument without letting PR text waive tamper checks.
 
     Removed assertion lines are reported unless the deliberate-break test function is new
-    on HEAD and every existing test function in ``test_file`` keeps at least as many
-    assert/raises checks as it had at base (a one-for-one expectation update).
+    on HEAD, every existing test function in ``test_file`` keeps at least as many
+    assert/raises checks as it had at base, each removed assertion sits in a test function
+    that also gains at least one assertion line in the same diff, and the removed text is
+    not re-added verbatim in another test function (which would weaken an existing test).
     """
     status = _git(["diff", "--name-status", f"{base}...{head}", "--", test_file], cwd)
     if any(line.split("\t", 1)[0] == "A" for line in status.stdout.splitlines()):
@@ -1467,7 +1535,11 @@ def _changed_assertions(
         and _existing_tests_keep_checks(base, head, test_file, cwd)
     ):
         base_source = _git_show_file(_diff_base(base, head, cwd), test_file, cwd)
+        head_source = _git_show_file(head, test_file, cwd)
         ranges = _test_function_line_ranges(base_source)
+        added_assertions_by_function = _added_assertion_text_by_function(
+            completed.stdout, head_source
+        )
         removed_with_lineno = _removed_assertion_base_lineno(completed.stdout)
         # Build a mapping from line to list of line numbers (handles duplicates)
         lineno_map: dict[str, list[int]] = {}
@@ -1488,7 +1560,14 @@ def _changed_assertions(
                 # In test function but also in nested def: must be reported
                 if _lineno_in_nested_def(ln, base_source):
                     return False
-            # All occurrences are in test function direct bodies
+                function_name = _function_name_for_lineno(ln, ranges)
+                if function_name is None or not added_assertions_by_function.get(function_name):
+                    return False
+                if _verbatim_assertion_added_elsewhere(
+                    line, function_name, completed.stdout, head_source
+                ):
+                    return False
+            # All occurrences are replacements in their source test function only
             return True
 
         return [line for line in removed if not _can_exempt(line)]
