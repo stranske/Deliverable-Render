@@ -381,31 +381,34 @@ def validate_store(path: Path) -> ValidationReport:
             if (isinstance(text, str) and text.strip()) or isinstance(mention.get("src"), dict):
                 has_renderable_content = True
         publication = entry.get("pub")
-        if isinstance(publication, dict) and "src" in publication:
-            _validate_pointer(
-                publication["src"],
-                _path(_path(entry_path, "pub"), "src"),
-                f"entries/{entry_id}/pub",
-                validator,
-                document_ids,
-                report,
-                upstream_fact_ref=upstream_fact_ref,
-            )
+        pub_has_content = False
+        if isinstance(publication, dict):
             detail = publication.get("detail")
             state = publication.get("state")
-            has_detail = isinstance(detail, str) and detail.strip()
-            has_state = isinstance(state, str) and state.strip()
-            if not has_detail and not has_state:
-                pub_path = _path(entry_path, "pub")
-                if "state" in publication:
-                    pub_path = _path(pub_path, "state")
-                elif "detail" in publication:
-                    pub_path = _path(pub_path, "detail")
-                report.fail(
-                    "missing-pub-detail",
-                    pub_path,
-                    "publication with src evidence requires a nonempty detail or state string",
+            has_detail = isinstance(detail, str) and bool(detail.strip())
+            has_state = isinstance(state, str) and bool(state.strip())
+            pub_has_content = has_detail or has_state
+            if "src" in publication:
+                _validate_pointer(
+                    publication["src"],
+                    _path(_path(entry_path, "pub"), "src"),
+                    f"entries/{entry_id}/pub",
+                    validator,
+                    document_ids,
+                    report,
+                    upstream_fact_ref=upstream_fact_ref,
                 )
+                if not pub_has_content:
+                    pub_path = _path(entry_path, "pub")
+                    if "state" in publication:
+                        pub_path = _path(pub_path, "state")
+                    elif "detail" in publication:
+                        pub_path = _path(pub_path, "detail")
+                    report.fail(
+                        "missing-pub-detail",
+                        pub_path,
+                        "publication with src evidence requires a nonempty detail or state string",
+                    )
         for field_name in ("first", "last"):
             if entry.get(field_name) not in (None, ""):
                 _reference(
@@ -419,7 +422,10 @@ def validate_store(path: Path) -> ValidationReport:
         thesis = entry.get("thesis")
         has_thesis = isinstance(thesis, str) and thesis.strip()
         has_sourced_pub = isinstance(publication, dict) and "src" in publication
-        if has_thesis or has_sourced_pub:
+        has_unsourced_pub = (
+            isinstance(publication, dict) and "src" not in publication and pub_has_content
+        )
+        if has_thesis or has_sourced_pub or has_unsourced_pub:
             has_renderable_content = True
             period_field: str | None = None
             period_token: str | None = None
@@ -434,7 +440,10 @@ def validate_store(path: Path) -> ValidationReport:
                 report.fail(
                     "missing-entry-period",
                     fail_path,
-                    "entry with thesis or sourced publication requires a resolvable first or last period",
+                    (
+                        "entry with thesis or publication requires a resolvable first or "
+                        "last period"
+                    ),
                 )
             else:
                 _reference(
@@ -449,7 +458,7 @@ def validate_store(path: Path) -> ValidationReport:
         report.fail(
             "no-renderable-content",
             "/entries",
-            "entries produce no renderable mention, thesis, or sourced publication content",
+            "entries produce no renderable mention, thesis, or publication content",
         )
 
     for index, theme in enumerate(sections.get("themes", [])):
