@@ -119,6 +119,16 @@ class EvidenceDigestConflictError(ValueError):
     """Optional document_ref.sha256 disagrees with a content-addressed source_id."""
 
 
+def _integral_page_anchor(value: Any) -> int | None:
+    if type(value) is bool:
+        return None
+    if type(value) is int:
+        return value
+    if type(value) is float and value.is_integer():
+        return int(value)
+    return None
+
+
 def _validate_native_page_agreement(pointer: dict[str, Any]) -> None:
     locator = pointer.get("locator")
     document_ref = pointer.get("document_ref")
@@ -126,7 +136,13 @@ def _validate_native_page_agreement(pointer: dict[str, Any]) -> None:
         return
     page = locator.get("page")
     document_page = document_ref.get("page")
-    if type(page) is int and type(document_page) is int and page != document_page:
+    page_anchor = _integral_page_anchor(page)
+    document_page_anchor = _integral_page_anchor(document_page)
+    if (
+        page_anchor is not None
+        and document_page_anchor is not None
+        and page_anchor != document_page_anchor
+    ):
         raise EvidencePageConflictError(
             f"locator.page={page} conflicts with document_ref.page={document_page}"
         )

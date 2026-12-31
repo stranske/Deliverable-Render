@@ -1275,6 +1275,69 @@ def test_duplicate_ids_and_conflicting_metadata_are_refused(tmp_path: Path) -> N
     assert "provenance.document.locator.page=4" in message
 
 
+@pytest.mark.parametrize(
+    ("document_page", "match"),
+    [
+        (9.0, "conflicts with document_ref.page"),
+        (True, r"document_ref\.page must be a nonnegative integer"),
+        ("3", r"document_ref\.page must be a nonnegative integer"),
+        (-1, r"document_ref\.page must be a nonnegative integer"),
+        (1.5, r"document_ref\.page must be a nonnegative integer"),
+    ],
+)
+def test_cited_return_document_ref_page_validation(
+    tmp_path: Path, document_page: object, match: str
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "doc-ref-page")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["evidence"]["locator"]["page"] = 2
+    returns_payload["facts"][0]["provenance"]["document"]["locator"]["page"] = 2
+    returns_payload["facts"][0]["evidence"]["document_ref"] = {"page": document_page}
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    with pytest.raises(StoreValidationError, match=match):
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_cited_return_matching_integral_document_ref_page_is_accepted(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "doc-ref-match")
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["evidence"]["document_ref"] = {"page": 0.0}
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    store = adapt_metric_facts(metrics_path, returns_path, doc_root)
+    assert store.records[0].evidence[0].page == 1
+
+
+def test_render_metrics_document_ref_page_conflict_preserves_output_with_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path / "metrics-doc-page")
+    output_path = tmp_path / "metrics.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+    ]
+    assert render_metrics_main(argv) == 0
+    prior_bytes = output_path.read_bytes()
+
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    returns_payload["facts"][0]["evidence"]["locator"]["page"] = 2
+    returns_payload["facts"][0]["provenance"]["document"]["locator"]["page"] = 2
+    returns_payload["facts"][0]["evidence"]["document_ref"] = {"page": 9.0}
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+
+    assert render_metrics_main([*argv, "--force"]) == 2
+    error = capsys.readouterr().err
+    assert "render-metrics:" in error
+    assert "document_ref.page=9.0" in error
+    assert output_path.read_bytes() == prior_bytes
+
+
 def test_source_file_with_other_bytes_is_refused(tmp_path: Path) -> None:
     metrics_path, returns_path, doc_root, first_pdf, second_pdf = _build_fixture(tmp_path)
     first_pdf.write_bytes(second_pdf.read_bytes())
