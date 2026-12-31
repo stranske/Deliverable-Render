@@ -388,10 +388,14 @@ def adapt_profile(store_path: Path, paths_path: Path, document_root: Path | None
     return adapt_store(data, paths, document_root=document_root)
 
 
+_SIGN = r"[-\u2212]"
+_CURRENCY = r"(?:[$€£¥]|(?:\b(?:USD|EUR|GBP|JPY)\s*))"
 _MONETARY_FIGURE = re.compile(
-    r"(?:[$€£¥]|(?:\b(?:USD|EUR|GBP|JPY)\s*))"
-    r"\d+(?:,\d{3})*(?:\.\d+)?"
-    r"(?:\s*(?:thousand|million|billion|trillion|bn|mn|mm|[KMBT]))?\b",
+    rf"(?:(?P<sign_before>{_SIGN})\s*)?"
+    rf"(?P<currency>{_CURRENCY})"
+    rf"(?:(?P<sign_after_currency>{_SIGN})(?=\d))?"
+    rf"(?P<amount>\d+(?:,\d{{3}})*(?:\.\d+)?)"
+    rf"(?:\s*(?P<suffix>(?:thousand|million|billion|trillion|bn|mn|mm|[KMBT])))?\b",
     re.IGNORECASE,
 )
 
@@ -400,12 +404,51 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip()).casefold()
 
 
+def _leading_minus_is_sign(text: str, sign_start: int) -> bool:
+    if sign_start <= 0:
+        return True
+    previous = text[sign_start - 1]
+    if previous.isalnum():
+        return False
+    return previous.upper() not in "KMBT"
+
+
+def _canonical_monetary_figure(
+    *,
+    currency: str,
+    amount: str,
+    suffix: str | None,
+    negative: bool,
+) -> str:
+    cur = re.sub(r"\s+", " ", currency.strip()).upper()
+    amt = amount
+    sfx = suffix.upper() if suffix else ""
+    combined = f"{amt}{sfx}" if sfx else amt
+    combined = re.sub(r"(\d)\s+([KMBT]|BN|MN|MM)$", r"\1\2", combined.upper())
+    if cur in {"$", "€", "£", "¥"}:
+        base = f"{cur}{combined}"
+        return f"-{base}" if negative else base
+    code = cur.rstrip()
+    if negative:
+        return f"{code} -{combined}"
+    return f"{code} {combined}"
+
+
 def _extract_monetary_figures(text: str) -> set[str]:
     figures: set[str] = set()
     for match in _MONETARY_FIGURE.finditer(text):
-        normalized = re.sub(r"\s+", " ", match.group(0).strip()).upper()
-        normalized = re.sub(r"(\d)\s+([KMBT]|BN|MN|MM)$", r"\1\2", normalized)
-        figures.add(normalized)
+        negative = bool(match.group("sign_after_currency"))
+        sign_before = match.group("sign_before")
+        if sign_before and _leading_minus_is_sign(text, match.start("sign_before")):
+            negative = True
+        figures.add(
+            _canonical_monetary_figure(
+                currency=match.group("currency"),
+                amount=match.group("amount"),
+                suffix=match.group("suffix"),
+                negative=negative,
+            )
+        )
     return figures
 
 

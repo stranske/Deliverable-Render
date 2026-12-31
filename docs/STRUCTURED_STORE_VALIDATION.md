@@ -115,7 +115,13 @@ raise `CommunicationRenderError` before any `.docx` is written (including with
 from matching store records, `render-docx-memo` prints a clear warning to
 `stderr` by default so paraphrased reviewed prose still renders; `--strict`
 rejects unpinned or divergent overlays with exit code `2` and leaves any
-existing `--out` file unchanged.
+existing `--out` file unchanged. Monetary comparison treats an explicit minus
+as part of the amount: ASCII hyphen-minus (`U+002D`) and Unicode minus
+(`U+2212`) are equivalent, and a sign may appear immediately before the
+currency marker (`-$36B`, `−$36B`), between the marker and digits (`$-36B`),
+or after a currency code with separating space (`USD -36B`). A hyphen that only
+joins a numeric range (`$30B-$36B`) or a word (`year-over-year`) is not a sign;
+parenthetical accounting notation is not inferred as negative.
 
 `render-metrics` (`adapt_metric_facts`) applies the same optional identity rules
 to embedded evidence on metric facts and on cited input returns. When present,
