@@ -278,6 +278,34 @@ def test_tamper_check_reports_module_level_assertion_removed_with_new_test(
     assert removed == [f"-{OLD}"]
 
 
+def test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #294: moving an assertion into the new deliberate-break test must not exempt."""
+
+    head = f"def test_existing():\n" f"    assert True\n\n\n" f"def {_NEW_TEST}():\n" f"    {OLD}\n"
+    relocate_diff = (
+        f"@@ -2,2 +2,3 @@\n"
+        f" def test_existing():\n"
+        f"-    {OLD}\n"
+        f"+    assert True\n"
+        f"@@ -4,0 +6,3 @@\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {OLD}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head, calls, diff_text=relocate_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+
+
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

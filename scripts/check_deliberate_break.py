@@ -1341,7 +1341,7 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
     base_line = 0
     for line in diff_text.splitlines():
         if line.startswith("@@"):
-            match = re.match(r"@@ -(\d+)(?:,\d+)? \+", line)
+            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?", line)
             if match:
                 base_line = int(match.group(1))
             continue
@@ -1355,6 +1355,105 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
         if line.startswith(" "):
             base_line += 1
     return removed_with_lineno
+
+
+def _added_assertion_head_lineno(diff_text: str) -> list[tuple[str, int]]:
+    """Return added assertion diff lines with their 1-based HEAD line numbers."""
+
+    added_with_lineno: list[tuple[str, int]] = []
+    base_line = 0
+    head_line = 0
+    for line in diff_text.splitlines():
+        if line.startswith("@@"):
+            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?", line)
+            if match:
+                base_line = int(match.group(1))
+                head_line = int(match.group(2))
+            continue
+        if line.startswith("-") and not line.startswith("---"):
+            base_line += 1
+            continue
+        if line.startswith("+") and not line.startswith("+++"):
+            if ASSERTION_DIFF_RE.search(line):
+                added_with_lineno.append((line[:240], head_line))
+            head_line += 1
+            continue
+        if line.startswith(" "):
+            base_line += 1
+            head_line += 1
+    return added_with_lineno
+
+
+def _function_name_for_lineno(lineno: int, ranges: dict[str, tuple[int, int]]) -> str | None:
+    for name, (start, end) in ranges.items():
+        if start <= lineno <= end:
+            return name
+    return None
+
+
+def _get_test_function_node(
+    source: str, function_name: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function_name:
+            return node
+        if isinstance(node, ast.ClassDef):
+            for member in node.body:
+                if (
+                    isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and f"{node.name}.{member.name}" == function_name
+                ):
+                    return member
+    return None
+
+
+def _function_direct_body_contains(source: str | None, function_name: str, payload: str) -> bool:
+    """Return True when ``payload`` appears as a full stripped line in a test function body."""
+
+    if not source or not function_name:
+        return False
+    node = _get_test_function_node(source, function_name)
+    if node is None:
+        return False
+    lines = source.splitlines()
+    target = payload.strip()
+    for child in node.body:
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        start = child.lineno
+        end = child.end_lineno or child.lineno
+        for index in range(start - 1, end):
+            if lines[index].strip() == target:
+                return True
+    return False
+
+
+def _is_trivial_assertion_payload(payload: str) -> bool:
+    stripped = payload.strip()
+    return stripped in {"assert True", "assert False"}
+
+
+def _same_function_replacement_in_diff(
+    diff_text: str,
+    src_fn: str,
+    head_ranges: dict[str, tuple[int, int]],
+    removed_payload: str,
+) -> bool:
+    """Return True when a non-trivial assertion was added in ``src_fn`` on HEAD."""
+
+    removed_stripped = removed_payload.strip()
+    for added_line, head_ln in _added_assertion_head_lineno(diff_text):
+        if _function_name_for_lineno(head_ln, head_ranges) != src_fn:
+            continue
+        added_payload = added_line[1:].strip()
+        if added_payload == removed_stripped or _is_trivial_assertion_payload(added_payload):
+            continue
+        return True
+    return False
 
 
 def _test_function_line_ranges(source: str | None) -> dict[str, tuple[int, int]]:
@@ -1466,9 +1565,13 @@ def _changed_assertions(
         and _test_function_added(base, head, test_file, deliberate_test_name, cwd)
         and _existing_tests_keep_checks(base, head, test_file, cwd)
     ):
-        base_source = _git_show_file(_diff_base(base, head, cwd), test_file, cwd)
+        merge_base = _diff_base(base, head, cwd)
+        base_source = _git_show_file(merge_base, test_file, cwd)
+        head_source = _git_show_file(head, test_file, cwd)
         ranges = _test_function_line_ranges(base_source)
+        head_ranges = _test_function_line_ranges(head_source)
         removed_with_lineno = _removed_assertion_base_lineno(completed.stdout)
+        deliberate_fn = deliberate_test_name.split("[", 1)[0] if deliberate_test_name else None
         # Build a mapping from line to list of line numbers (handles duplicates)
         lineno_map: dict[str, list[int]] = {}
         for line, lineno in removed_with_lineno:
@@ -1488,7 +1591,14 @@ def _changed_assertions(
                 # In test function but also in nested def: must be reported
                 if _lineno_in_nested_def(ln, base_source):
                     return False
-            # All occurrences are in test function direct bodies
+            if deliberate_fn and _function_direct_body_contains(
+                head_source, deliberate_fn, line[1:].strip()
+            ):
+                src_fn = _function_name_for_lineno(linenos[0], ranges)
+                if not src_fn or not _same_function_replacement_in_diff(
+                    completed.stdout, src_fn, head_ranges, line[1:].strip()
+                ):
+                    return False
             return True
 
         return [line for line in removed if not _can_exempt(line)]
