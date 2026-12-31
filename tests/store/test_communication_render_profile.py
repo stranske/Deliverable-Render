@@ -40,6 +40,20 @@ TEMPLATE = HERE / "fixtures" / "deck" / "synthetic_template.pptx"
 CAPITAL_MENTION = "entry-1/mention/f3359b9b00ee729d"
 
 
+def _identity_alias_path(path: Path, alternate_name: str) -> Path:
+    alias = path.parent / alternate_name
+    if path.exists() and alias.exists():
+        try:
+            if os.path.samefile(path, alias):
+                return alias
+        except FileNotFoundError:
+            pass
+    if alias.exists():
+        alias.unlink()
+    os.link(path, alias)
+    return alias
+
+
 @pytest.mark.parametrize("existing_output", [False, True])
 @pytest.mark.parametrize("force", [False, True])
 def test_populated_template_cli_preserves_output(
@@ -1596,6 +1610,52 @@ def test_force_cannot_replace_a_mapped_source_document(
     assert errors.count("output path aliases a rendering input") == 3
 
 
+def test_force_cannot_replace_mapped_source_identity_alias(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"original source")
+    alias = _identity_alias_path(source, "SOURCE.PDF")
+    mapping = tmp_path / "paths.json"
+    mapping.write_text(json.dumps({"doc-1": str(source)}), encoding="utf-8")
+
+    for command, extra in (
+        (html_main, []),
+        (
+            pptx_main,
+            ["--manifest", str(MANIFEST), "--template", str(TEMPLATE)],
+        ),
+        (
+            docx_main,
+            [
+                "--profile",
+                "communication-synthesis",
+                "--memo-overlay",
+                str(MEMO),
+            ],
+        ),
+    ):
+        capsys.readouterr()
+        assert (
+            command(
+                [
+                    "--store",
+                    str(STORE),
+                    "--document-paths",
+                    str(mapping),
+                    *extra,
+                    "--out",
+                    str(alias),
+                    "--force",
+                ]
+            )
+            == 2
+        )
+        assert source.read_bytes() == b"original source"
+        if command is pptx_main:
+            assert capsys.readouterr().out == ""
+
+
 def test_force_cannot_replace_a_static_deck_asset(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1640,6 +1700,37 @@ def test_force_cannot_replace_a_static_deck_asset(
     )
     assert asset.read_text(encoding="utf-8") == "Reviewed static slide copy"
     assert "output path aliases a rendering input" in capsys.readouterr().err
+
+
+def test_force_cannot_replace_template_identity_alias(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    template = tmp_path / "template.pptx"
+    shutil.copyfile(TEMPLATE, template)
+    alias = _identity_alias_path(template, "TEMPLATE.PPTX")
+
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(STORE),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(MANIFEST),
+                "--template",
+                str(template),
+                "--out",
+                str(alias),
+                "--force",
+            ]
+        )
+        == 2
+    )
+    assert template.read_bytes() == TEMPLATE.read_bytes()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "output path aliases a rendering input" in captured.err
 
 
 def test_native_pages_legacy_one_based_input_unchanged():
