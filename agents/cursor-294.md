@@ -6,6 +6,16 @@ Implementation on `cursor/issue-294` (commits `80173be`, `9b58081`): `_can_exemp
 `test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test` and
 `test_tamper_check_reports_assertion_relocated_with_dummy_replacement`.
 
+**PR tasks (4/4):** implementation, relocation regressions, and acceptance pytest all verified on branch.
+
+### Verification (2026-12-31 keepalive, round 8)
+
+- `python -m pytest tests/test_deliberate_break_helper.py -m 'not slow' --no-cov`: **34 passed** (includes #294 relocation regressions + `-k relocated` selector guard).
+- Deliberate-break: `_can_exempt` relocation guard disabled → `pytest … -k relocated`: **2 failed**; script restored → **34 passed**.
+- `ruff check scripts/check_deliberate_break.py tests/test_deliberate_break_helper.py`: pass.
+- `mypy scripts/check_deliberate_break.py`: pass.
+- `black --check --line-length 100 --exclude '(\.workflows-lib|node_modules)' scripts/check_deliberate_break.py tests/test_deliberate_break_helper.py`: pass.
+
 ### Verification (2026-12-31 keepalive, round 7)
 
 - `python -m pytest tests/test_deliberate_break_helper.py -m 'not slow' --no-cov`: **33 passed** (includes both #294 relocation regressions).

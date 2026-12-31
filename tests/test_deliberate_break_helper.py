@@ -344,6 +344,31 @@ def test_tamper_check_reports_assertion_relocated_with_dummy_replacement(
     assert removed == [f"-    {OLD}"]
 
 
+def test_issue_294_relocation_regressions_pytest_k_expression() -> None:
+    """Keep deliberate-break drills stable: ``pytest … -k relocated`` must hit exactly two #294 cases."""
+
+    this_file = Path(__file__)
+    repo_root = this_file.resolve().parents[1]
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(this_file),
+            "-k",
+            "relocated",
+            "--collect-only",
+            "-q",
+            "--no-cov",
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "2/34 tests collected" in proc.stdout or "2 selected" in proc.stdout
+
+
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
