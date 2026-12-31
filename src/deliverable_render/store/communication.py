@@ -439,8 +439,10 @@ def _extract_monetary_figures(text: str) -> set[str]:
     for match in _MONETARY_FIGURE.finditer(text):
         negative = bool(match.group("sign_after_currency"))
         sign_before = match.group("sign_before")
-        if sign_before and _leading_minus_is_sign(text, match.start("sign_before")):
-            negative = True
+        if sign_before:
+            gap = text[match.end("sign_before") : match.start("currency")]
+            if not gap and _leading_minus_is_sign(text, match.start("sign_before")):
+                negative = True
         figures.add(
             _canonical_monetary_figure(
                 currency=match.group("currency"),

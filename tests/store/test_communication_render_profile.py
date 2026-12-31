@@ -2216,6 +2216,9 @@ def test_docx_memo_monetary_sign_preservation(
     assert _extract_monetary_figures("Assets of -$36B") == {"-$36B"}
     assert _extract_monetary_figures("Assets of \u2212$36B") == {"-$36B"}
     assert _extract_monetary_figures("Assets of $-36B") == {"-$36B"}
+    assert _extract_monetary_figures("Assets - $36B") == {"$36B"}
+    assert _extract_monetary_figures("$30B - $36B") == {"$30B", "$36B"}
+    assert _extract_monetary_figures("- $36B") == {"$36B"}
 
 
 def test_docx_memo_continuity_and_source_provenance_handled_uniformly(
