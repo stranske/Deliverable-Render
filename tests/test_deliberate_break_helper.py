@@ -425,6 +425,71 @@ def test_tamper_check_exempts_genuine_same_function_replacement_when_old_line_co
     ) == [f"-    {old_line}"]
 
 
+def test_tamper_check_exempts_comment_only_edit_when_old_line_copied_to_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Comment-only edit keeping the same assertion AST in the source test is not a relocation."""
+
+    old_line = "assert result == expected  # legacy"
+    trimmed_line = "assert result == expected"
+    base = f"def test_existing():\n    {old_line}\n"
+    head = f"def test_existing():\n    {trimmed_line}\n\n\ndef {_NEW_TEST}():\n    {old_line}\n"
+    diff_text = (
+        f"@@ -2 +2,5 @@\n"
+        f"-    {old_line}\n"
+        f"+    {trimmed_line}\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {old_line}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=diff_text),
+    )
+    assert (
+        check_deliberate_break._changed_assertions(
+            "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+        )
+        == []
+    )
+
+
+def test_tamper_check_reports_relocation_above_source_test_without_removed_diff_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Relocation above the source test is caught via AST even when Git emits no `-` line."""
+
+    copied = "assert result == expected  # legacy"
+    kept = "assert result != 2"
+    base = f"def test_source():\n    {copied}\n    {kept}\n"
+    head = (
+        f"def {_NEW_TEST}():\n    {copied}\n\n\ndef test_source():\n    assert True\n    {kept}\n"
+    )
+    # Git LCS diff aligns the copied assertion line, emitting no `-` assertion lines at all.
+    aligned_diff = (
+        f"@@ -0,0 +1 @@\n"
+        f"+def {_NEW_TEST}():\n"
+        f"@@ -2,0 +3,4 @@\n"
+        f"+\n"
+        f"+\n"
+        f"+def test_source():\n"
+        f"+    assert True\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=aligned_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {copied}"]
+
+
 def test_tamper_check_reports_long_assertion_relocated_to_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

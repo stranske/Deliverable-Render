@@ -1461,40 +1461,96 @@ def _is_trivial_assert(node: ast.Assert) -> bool:
     )
 
 
-def _direct_body_non_trivial_assertions(source: str | None, function_name: str) -> Counter[str]:
-    """Count non-trivial assert/raises checks in ``function_name``'s direct body."""
+def _direct_body_non_trivial_assertion_entries(
+    source: str | None, function_name: str
+) -> list[tuple[str, int]]:
+    """Return ``(ast_key, lineno)`` entries for non-trivial direct-body checks."""
 
     if not source or not function_name:
-        return Counter()
+        return []
     node = _get_test_function_node(source, function_name)
     if node is None:
-        return Counter()
-    counts: Counter[str] = Counter()
+        return []
+    entries: list[tuple[str, int]] = []
     for sub in _iter_direct_body_nodes(node):
         if isinstance(sub, ast.Assert):
             if not _is_trivial_assert(sub):
-                counts[f"assert:{ast.dump(sub.test)}"] += 1
+                entries.append((f"assert:{ast.dump(sub.test)}", sub.lineno))
         elif isinstance(sub, ast.Call) and _is_assertion_check(sub):
-            counts[f"call:{ast.dump(sub)}"] += 1
-    return counts
+            entries.append((f"call:{ast.dump(sub)}", sub.lineno))
+    return entries
 
 
-def _source_function_has_genuine_replacement(
+def _direct_body_non_trivial_assertions(source: str | None, function_name: str) -> Counter[str]:
+    """Count non-trivial assert/raises checks in ``function_name``'s direct body."""
+
+    return Counter(
+        key for key, _ in _direct_body_non_trivial_assertion_entries(source, function_name)
+    )
+
+
+def _source_function_preserves_or_replaces_assertions(
     lineno: int,
     ranges: dict[str, tuple[int, int]],
     base_source: str | None,
     head_source: str | None,
 ) -> bool:
-    """Return True when the source test function gained non-trivial direct-body checks on HEAD."""
+    """Return True when the source test keeps its non-trivial checks or replaces every lost one."""
 
     src_fn = _function_name_for_lineno(lineno, ranges)
-    if not src_fn:
+    if not src_fn or not base_source or not head_source:
+        return False
+    if (
+        _get_test_function_node(base_source, src_fn) is None
+        or _get_test_function_node(head_source, src_fn) is None
+    ):
         return False
     base_checks = _direct_body_non_trivial_assertions(base_source, src_fn)
     head_checks = _direct_body_non_trivial_assertions(head_source, src_fn)
     gained = sum((head_checks - base_checks).values())
     lost = sum((base_checks - head_checks).values())
-    return gained > 0 and gained >= lost
+    return gained >= lost
+
+
+def _ast_relocated_assertions(
+    base_source: str | None,
+    head_source: str | None,
+    deliberate_fn: str | None,
+) -> list[str]:
+    """Detect non-trivial assertions lost from existing tests and copied into ``deliberate_fn``.
+
+    Compares base and HEAD ASTs directly so Git diff alignment (for example when the new
+    deliberate-break test is inserted above the source test) cannot hide a relocation.
+    """
+
+    if not base_source or not head_source or not deliberate_fn:
+        return []
+    deliberate_checks = _direct_body_non_trivial_assertions(head_source, deliberate_fn)
+    if not deliberate_checks:
+        return []
+    base_lines = base_source.splitlines()
+    relocated: list[str] = []
+    for fn_name in _test_function_line_ranges(base_source):
+        if fn_name == deliberate_fn:
+            continue
+        base_entries = _direct_body_non_trivial_assertion_entries(base_source, fn_name)
+        base_checks = Counter(key for key, _ in base_entries)
+        head_checks = _direct_body_non_trivial_assertions(head_source, fn_name)
+        lost_checks = base_checks - head_checks
+        if not lost_checks:
+            continue
+        gained = sum((head_checks - base_checks).values())
+        lost = sum(lost_checks.values())
+        if gained >= lost:
+            continue
+        remaining = Counter(lost_checks)
+        for key, lineno in base_entries:
+            if remaining[key] <= 0:
+                continue
+            remaining[key] -= 1
+            if deliberate_checks[key] > 0 and 1 <= lineno <= len(base_lines):
+                relocated.append(f"-{base_lines[lineno - 1]}"[:240])
+    return relocated
 
 
 def _test_function_line_ranges(source: str | None) -> dict[str, tuple[int, int]]:
@@ -1600,18 +1656,17 @@ def _changed_assertions(
         cwd,
     )
     removed = list(_assertion_diff_lines(completed.stdout))
-    if (
-        removed
-        and deliberate_test_name
+    deliberate_fn = deliberate_test_name.split("[", 1)[0] if deliberate_test_name else None
+    is_new_deliberate = bool(
+        deliberate_test_name
         and _test_function_added(base, head, test_file, deliberate_test_name, cwd)
-        and _existing_tests_keep_checks(base, head, test_file, cwd)
-    ):
+    )
+    if removed and is_new_deliberate and _existing_tests_keep_checks(base, head, test_file, cwd):
         merge_base = _diff_base(base, head, cwd)
         base_source = _git_show_file(merge_base, test_file, cwd)
         head_source = _git_show_file(head, test_file, cwd)
         ranges = _test_function_line_ranges(base_source)
         removed_with_lineno = _removed_assertion_base_lineno(completed.stdout)
-        deliberate_fn = deliberate_test_name.split("[", 1)[0] if deliberate_test_name else None
         # Build a mapping from line to list of line numbers (handles duplicates)
         lineno_map: dict[str, list[int]] = {}
         for line, lineno in removed_with_lineno:
@@ -1636,13 +1691,32 @@ def _changed_assertions(
                 head_source, deliberate_fn, removed_payload
             ):
                 return all(
-                    _source_function_has_genuine_replacement(ln, ranges, base_source, head_source)
+                    _source_function_preserves_or_replaces_assertions(
+                        ln, ranges, base_source, head_source
+                    )
                     for ln in linenos
                 )
             return True
 
-        return [line[:240] for line in removed if not _can_exempt(line)]
-    return [line[:240] for line in removed]
+        reported = [line[:240] for line in removed if not _can_exempt(line)]
+        seen = set(reported)
+        for line in _ast_relocated_assertions(base_source, head_source, deliberate_fn):
+            if line not in seen:
+                reported.append(line)
+                seen.add(line)
+        return reported
+
+    reported = [line[:240] for line in removed]
+    if is_new_deliberate:
+        merge_base = _diff_base(base, head, cwd)
+        base_source = _git_show_file(merge_base, test_file, cwd)
+        head_source = _git_show_file(head, test_file, cwd)
+        seen = set(reported)
+        for line in _ast_relocated_assertions(base_source, head_source, deliberate_fn):
+            if line not in seen:
+                reported.append(line)
+                seen.add(line)
+    return reported
 
 
 def _archive_ref(base: str, target: Path, cwd: Path) -> None:
