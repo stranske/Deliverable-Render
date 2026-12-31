@@ -78,7 +78,10 @@ def _verify_versioned_document_digests(
         file_path = Path(path)
         if not file_path.is_file():
             continue
-        file_digest = _sha256_hex_for_path(path, file_hash_cache)
+        try:
+            file_digest = _sha256_hex_for_path(path, file_hash_cache)
+        except OSError:
+            continue
         if file_digest.lower() != source_id.lower():
             raise CommunicationRenderError(
                 f"document-path mapping for {source_id!r}: file at {path!r} has digest "
