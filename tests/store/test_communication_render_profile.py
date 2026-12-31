@@ -219,6 +219,102 @@ def test_pptx_cli_strict_complete_has_no_warning(
     assert captured.err == ""
 
 
+def _html_hub_args(store: Path, paths: Path, output: Path, *extra: str) -> list[str]:
+    return [
+        "--store",
+        str(store),
+        "--document-paths",
+        str(paths),
+        "--out",
+        str(output),
+        *extra,
+    ]
+
+
+def test_html_hub_warns_once_for_repeated_missing_citation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mapping = tmp_path / "paths.json"
+    missing_path = tmp_path / "offline-source.pdf"
+    mapping.write_text(json.dumps({"doc-1": str(missing_path)}), encoding="utf-8")
+    output = tmp_path / "hub.html"
+
+    assert html_main(_html_hub_args(STORE, mapping, output)) == 0
+    assert output.is_file()
+    err = capsys.readouterr().err
+    assert "missing cited source file(s) (1)" in err
+    assert err.count('"doc-1"') == 1
+
+
+def test_html_hub_maps_every_document_path_for_alias_protection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cited = tmp_path / "cited.pdf"
+    cited.write_bytes(b"cited source bytes")
+    uncited = tmp_path / "uncited-only.pdf"
+    uncited.write_bytes(b"unused mapping target")
+    mapping = tmp_path / "paths.json"
+    mapping.write_text(
+        json.dumps({"doc-1": str(cited), "unused-map": str(uncited)}),
+        encoding="utf-8",
+    )
+    output = tmp_path / "hub.html"
+
+    assert html_main(_html_hub_args(STORE, mapping, output)) == 0
+    capsys.readouterr()
+
+    assert html_main(_html_hub_args(STORE, mapping, uncited, "--force")) == 2
+    assert uncited.read_bytes() == b"unused mapping target"
+    assert "output path aliases a rendering input" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("force", [False, True])
+def test_html_hub_strict_missing_cited_preserves_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    existing_output: bool,
+    force: bool,
+) -> None:
+    mapping = tmp_path / "paths.json"
+    mapping.write_text(
+        json.dumps({"doc-1": str(tmp_path / "missing-local.pdf")}),
+        encoding="utf-8",
+    )
+    output = tmp_path / "hub.html"
+    preserved = b"reviewed offline hub bytes"
+    if existing_output:
+        output.write_bytes(preserved)
+    extras = ["--strict"] + (["--force"] if force else [])
+
+    assert html_main(_html_hub_args(STORE, mapping, output, *extras)) == 2
+    err = capsys.readouterr().err
+    assert "strict mode rejects missing cited source files" in err
+    assert output.read_bytes() == preserved if existing_output else not output.exists()
+
+
+def test_html_hub_strict_passes_when_only_uncited_source_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    data["documents"].append({"name": "doc-2", "date": "2025-03-01"})
+    store_path = tmp_path / "store.json"
+    store_path.write_text(json.dumps(data), encoding="utf-8")
+    cited_path = tmp_path / "cited.pdf"
+    cited_path.write_bytes(b"cited")
+    mapping = tmp_path / "paths.json"
+    mapping.write_text(
+        json.dumps({"doc-1": str(cited_path), "doc-2": str(tmp_path / "absent.pdf")}),
+        encoding="utf-8",
+    )
+    output = tmp_path / "hub.html"
+
+    assert html_main(_html_hub_args(store_path, mapping, output, "--strict")) == 0
+    err = capsys.readouterr().err
+    assert "missing cited source" not in err
+    assert output.is_file()
+
+
 def test_pptx_cli_publish_failure_has_no_success_summary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

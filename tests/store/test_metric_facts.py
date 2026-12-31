@@ -1377,6 +1377,7 @@ def test_missing_source_file_is_reported(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     metrics_path, returns_path, doc_root, first_pdf, _second_pdf = _build_fixture(tmp_path)
+    first_sha = hashlib.sha256(b"%PDF-1.4\n% synthetic january report\n").hexdigest()
     first_pdf.unlink()
     output_path = tmp_path / "return-statistics.html"
 
@@ -1397,6 +1398,89 @@ def test_missing_source_file_is_reported(
     assert output_path.is_file()
     err = capsys.readouterr().err
     assert "1 source document(s) checked" in err and "1 missing" in err
+    assert first_sha in err
+
+
+def test_render_metrics_counts_only_cited_returns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(
+        tmp_path, fact_refs_override=["var:ret-2024-01"]
+    )
+    output_path = tmp_path / "single-cite.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+    ]
+
+    assert render_metrics_main(argv) == 0
+    err = capsys.readouterr().err
+    assert "1 source document(s) checked, 0 missing" in err
+    assert "missing cited source" not in err
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("force", [False, True])
+def test_render_metrics_strict_missing_cited_preserves_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    existing_output: bool,
+    force: bool,
+) -> None:
+    metrics_path, returns_path, doc_root, first_pdf, _second_pdf = _build_fixture(tmp_path)
+    first_pdf.unlink()
+    output_path = tmp_path / "strict-metrics.html"
+    preserved = b"reviewed metrics html"
+    if existing_output:
+        output_path.write_bytes(preserved)
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+        "--strict",
+    ]
+    if force:
+        argv.append("--force")
+
+    assert render_metrics_main(argv) == 2
+    err = capsys.readouterr().err
+    assert "strict mode rejects missing cited source files" in err
+    assert output_path.read_bytes() == preserved if existing_output else not output_path.exists()
+
+
+def test_render_metrics_strict_passes_when_cited_mirrors_are_complete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    output_path = tmp_path / "complete-metrics.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+        "--strict",
+    ]
+
+    assert render_metrics_main(argv) == 0
+    err = capsys.readouterr().err
+    assert "2 source document(s) checked, 0 missing" in err
+    assert "missing cited source" not in err
+    assert output_path.is_file()
 
 
 def test_render_metrics_cli_validation_failure_publishes_no_output(
