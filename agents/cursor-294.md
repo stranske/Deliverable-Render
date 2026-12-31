@@ -8,6 +8,12 @@ Implementation on `cursor/issue-294` (commits `80173be`, `9b58081`): `_can_exemp
 
 **PR tasks (4/4):** implementation, relocation regressions, and acceptance pytest all verified on branch.
 
+### Verification (2026-12-31 keepalive, round 9)
+
+- `python -m pytest tests/test_deliberate_break_helper.py -m 'not slow' --no-cov`: **34 passed** (relocation regressions included).
+- Deliberate-break: `_can_exempt` forced to `return True` → `pytest … -k relocated`: **2 failed**; script restored → **34 passed**.
+- `black` / `ruff` / `mypy` on `scripts/check_deliberate_break.py` and `tests/test_deliberate_break_helper.py`: pass.
+
 ### Verification (2026-12-31 keepalive, round 8)
 
 - `python -m pytest tests/test_deliberate_break_helper.py -m 'not slow' --no-cov`: **34 passed** (includes #294 relocation regressions + `-k relocated` selector guard).

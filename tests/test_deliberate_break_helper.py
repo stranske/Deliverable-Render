@@ -367,6 +367,11 @@ def test_issue_294_relocation_regressions_pytest_k_expression() -> None:
         check=True,
     )
     assert "2/34 tests collected" in proc.stdout or "2 selected" in proc.stdout
+    for name in (
+        "test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test",
+        "test_tamper_check_reports_assertion_relocated_with_dummy_replacement",
+    ):
+        assert name in proc.stdout
 
 
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
