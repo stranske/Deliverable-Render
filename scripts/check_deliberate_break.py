@@ -1221,7 +1221,7 @@ def _assertion_diff_lines(diff_text: str) -> Iterator[str]:
     """Yield removed assertion lines; adding a new assertion is valid test growth."""
     for line in diff_text.splitlines():
         if line.startswith("-") and not line.startswith("---") and ASSERTION_DIFF_RE.search(line):
-            yield line[:240]
+            yield line
 
 
 def _git_show_file(ref: str, test_file: str, cwd: Path) -> str | None:
@@ -1347,7 +1347,7 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
             continue
         if line.startswith("-") and not line.startswith("---"):
             if ASSERTION_DIFF_RE.search(line):
-                removed_with_lineno.append((line[:240], base_line))
+                removed_with_lineno.append((line, base_line))
             base_line += 1
             continue
         if line.startswith("+") and not line.startswith("+++"):
@@ -1355,40 +1355,6 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
         if line.startswith(" "):
             base_line += 1
     return removed_with_lineno
-
-
-def _added_assertion_head_lineno(diff_text: str) -> list[tuple[str, int]]:
-    """Return added assertion diff lines with their 1-based HEAD line numbers."""
-
-    added_with_lineno: list[tuple[str, int]] = []
-    base_line = 0
-    head_line = 0
-    for line in diff_text.splitlines():
-        if line.startswith("@@"):
-            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?", line)
-            if match:
-                base_line = int(match.group(1))
-                head_line = int(match.group(2))
-            continue
-        if line.startswith("-") and not line.startswith("---"):
-            base_line += 1
-            continue
-        if line.startswith("+") and not line.startswith("+++"):
-            if ASSERTION_DIFF_RE.search(line):
-                added_with_lineno.append((line[:240], head_line))
-            head_line += 1
-            continue
-        if line.startswith(" "):
-            base_line += 1
-            head_line += 1
-    return added_with_lineno
-
-
-def _function_name_for_lineno(lineno: int, ranges: dict[str, tuple[int, int]]) -> str | None:
-    for name, (start, end) in ranges.items():
-        if start <= lineno <= end:
-            return name
-    return None
 
 
 def _get_test_function_node(
@@ -1572,8 +1538,8 @@ def _changed_assertions(
                 and _function_direct_body_contains(head_source, deliberate_fn, removed_payload)
             )
 
-        return [line for line in removed if not _can_exempt(line)]
-    return removed
+        return [line[:240] for line in removed if not _can_exempt(line)]
+    return [line[:240] for line in removed]
 
 
 def _archive_ref(base: str, target: Path, cwd: Path) -> None:

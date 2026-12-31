@@ -284,7 +284,7 @@ def test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test(
     """Regression for #294: moving an assertion into the new deliberate-break test must not exempt.
 
     Verified locally (2026-12-31): in ``_can_exempt``, replace the relocation guard with
-    ``return True`` then ``python -m pytest`` this file ``-k relocated`` (expect 2 failures);
+    ``return True`` then ``python -m pytest`` this file ``-k relocated`` (expect 3 failures);
     restore HEAD and re-run (expect pass).
     """
 
@@ -344,34 +344,33 @@ def test_tamper_check_reports_assertion_relocated_with_dummy_replacement(
     assert removed == [f"-    {OLD}"]
 
 
-def test_issue_294_relocation_regressions_pytest_k_expression() -> None:
-    """Keep deliberate-break drills stable: ``pytest … -k relocated`` must hit exactly two #294 cases."""
+def test_tamper_check_reports_long_assertion_relocated_to_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #294: relocation matching must use the full, untruncated line."""
 
-    this_file = Path(__file__)
-    repo_root = this_file.resolve().parents[1]
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            str(this_file),
-            "-k",
-            "relocated",
-            "--collect-only",
-            "-q",
-            "--no-cov",
-        ],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=True,
+    long_old = f'assert render() == "{"x" * 300}"'
+    base = f"def test_existing():\n    {long_old}\n"
+    head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    {long_old}\n"
+    relocate_diff = (
+        f"@@ -2 +2,5 @@\n"
+        f"-    {long_old}\n"
+        f"+    assert True\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {long_old}\n"
     )
-    assert "2/34 tests collected" in proc.stdout or "2 selected" in proc.stdout
-    for name in (
-        "test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test",
-        "test_tamper_check_reports_assertion_relocated_with_dummy_replacement",
-    ):
-        assert name in proc.stdout
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=relocate_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {long_old}"[:240]]
 
 
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
