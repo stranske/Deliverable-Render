@@ -58,7 +58,13 @@ publishing output (native: nonnegative zero-based; compact legacy: positive
 one-based).
 Paths are operator supplied and must be absolute local paths. The adapter does
 not infer a path from a document name or require that a path exists on the
-machine that builds the deliverable. Python callers can use
+machine that builds the deliverable.
+For `render-store/v1` stores, `render-html-hub` also checks each mapping whose
+key is a 64-character hexadecimal content hash: when the mapped path is present
+on the build machine, its SHA-256 must match that key before any hub is
+published (including with `--force`). Missing paths, absolute paths intended for
+another machine, and legacy identifiers such as `doc-1` keep the prior behavior
+without a digest comparison. Python callers can use
 `adapt_profile(store_path, paths_path)` from
 `deliverable_render.store.communication` as the single validated adapter entry
 point used by the HTML and PPTX commands.

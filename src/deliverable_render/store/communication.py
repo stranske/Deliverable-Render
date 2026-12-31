@@ -23,7 +23,10 @@ from deliverable_render.store import (
     StructuredStore,
     Theme,
 )
+from deliverable_render.store.metric_facts import _sha256_hex_for_path
 from deliverable_render.store.validate import project_evidence, validate_store
+
+_CONTENT_HASH_SOURCE_ID = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 class CommunicationRenderError(StoreValidationError):
@@ -63,6 +66,24 @@ def _validate_document_paths(paths: object, document_root: Path | None = None) -
                 f"document-path mapping for {key!r} must be an absolute local path"
             )
     return validated
+
+
+def _verify_versioned_document_digests(
+    paths: dict[str, str], file_hash_cache: dict[str, str]
+) -> None:
+    """Refuse a content-addressed map when a present local file's bytes disagree."""
+    for source_id, path in paths.items():
+        if not _CONTENT_HASH_SOURCE_ID.fullmatch(source_id):
+            continue
+        file_path = Path(path)
+        if not file_path.is_file():
+            continue
+        file_digest = _sha256_hex_for_path(path, file_hash_cache)
+        if file_digest.lower() != source_id.lower():
+            raise CommunicationRenderError(
+                f"document-path mapping for {source_id!r}: file at {path!r} has digest "
+                f"{file_digest!r}, expected source_id {source_id!r}"
+            )
 
 
 def load_profile(
@@ -252,6 +273,8 @@ def adapt_store(
                 f"unsupported schema_version {schema_version!r}; expected 'render-store/v1'"
             )
     paths = _validate_document_paths(paths, document_root=document_root)
+    if upstream_fact_ref:
+        _verify_versioned_document_digests(paths, {})
     documents: list[Document] = []
     known: set[str] = set()
     for index, raw in enumerate(data["documents"]):
