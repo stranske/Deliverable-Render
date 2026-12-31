@@ -33,7 +33,8 @@ def _store_with_paths_relative_to_hub(store: Store, hub_dir: Path) -> Store:
             raise ValueError(
                 "source " f"{document.stable_id!r} cannot be linked relative to the output folder"
             ) from exc
-        relative_documents.append(Document(document.stable_id, relative.as_posix()))
+        # "./" keeps a colon in the first segment from being read as a URL scheme or drive.
+        relative_documents.append(Document(document.stable_id, f"./{relative.as_posix()}"))
     return Store(
         records=store.records,
         documents=tuple(relative_documents),
@@ -76,8 +77,11 @@ def main(argv: list[str] | None = None) -> int:
             args.store, args.document_paths, document_root=args.document_root
         )
         store = adapt_store(data, paths, document_root=args.document_root)
+        # Availability checks below need the filesystem paths, so only the links are rewritten.
+        link_store = store
         if args.link_mode == "relative":
-            store = _store_with_paths_relative_to_hub(store, args.out.resolve().parent)
+            # publish() replaces a symlinked --out in place, so resolve its folder, not its target.
+            link_store = _store_with_paths_relative_to_hub(store, args.out.parent.resolve())
             url_template = _RELATIVE_URL_TEMPLATE
         else:
             url_template = _ABSOLUTE_URL_TEMPLATE
@@ -87,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
             else (store.fund.name if store.fund is not None else "Evidence hub")
         )
         html = render_html(
-            store,
+            link_store,
             RenderSpec(title=title, document_url_template=url_template, view=args.view),
         )
         warn_missing_cited_sources(store, command="render-html-hub")

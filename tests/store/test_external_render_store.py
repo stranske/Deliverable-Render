@@ -586,3 +586,84 @@ def test_default_link_mode_output_unchanged_for_mosaic_fixture(tmp_path: Path) -
     assert html_main([*common, "--link-mode", "absolute", "--out", str(explicit_out)]) == 0
     assert implicit_out.read_bytes() == explicit_out.read_bytes()
     assert b"file://" in implicit_out.read_bytes()
+
+
+def _relative_mode_args(bundle_dir: Path, hub_path: Path, *extra: str) -> list[str]:
+    return [
+        "--store",
+        str(bundle_dir / "render-store.json"),
+        "--document-paths",
+        str(bundle_dir / "document-paths.json"),
+        "--document-root",
+        str(bundle_dir),
+        "--link-mode",
+        "relative",
+        "--out",
+        str(hub_path),
+        *extra,
+    ]
+
+
+def _resolved_link_targets(hub_path: Path) -> list[Path]:
+    """Resolve each href against the hub's own URL, as a browser does."""
+    collector = _LinkCollector()
+    collector.feed(hub_path.read_text(encoding="utf-8"))
+    assert collector.hrefs
+    base = f"{hub_path.parent.resolve().as_uri()}/{hub_path.name}"
+    targets = []
+    for href in collector.hrefs:
+        resolved = urllib.parse.urlsplit(urllib.parse.urljoin(base, href))
+        assert resolved.scheme == "file", href
+        targets.append(Path(urllib.parse.unquote(resolved.path)))
+    return targets
+
+
+def test_relative_link_mode_strict_checks_sources_from_any_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle_dir = tmp_path / "bundle"
+    shutil.copytree(MOSAIC_FIXTURE, bundle_dir)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    hub_path = bundle_dir / "hub.html"
+
+    assert html_main(_relative_mode_args(bundle_dir, hub_path, "--strict")) == 0
+    assert hub_path.is_file()
+    assert "missing cited source" not in capsys.readouterr().err
+
+
+def test_relative_link_mode_links_filename_containing_colon(tmp_path: Path) -> None:
+    bundle_dir = tmp_path / "bundle"
+    shutil.copytree(MOSAIC_FIXTURE, bundle_dir)
+    paths_path = bundle_dir / "document-paths.json"
+    paths: dict[str, str] = json.loads(paths_path.read_text(encoding="utf-8"))
+    source_id, original = next(iter(paths.items()))
+    colon_source = bundle_dir / "report:2026.pdf"
+    shutil.move(str(bundle_dir / original), str(colon_source))
+    paths[source_id] = colon_source.name
+    paths_path.write_text(json.dumps(paths), encoding="utf-8")
+    hub_path = bundle_dir / "hub.html"
+
+    assert html_main(_relative_mode_args(bundle_dir, hub_path)) == 0
+    targets = _resolved_link_targets(hub_path)
+    assert colon_source.resolve() in targets
+    assert all(target.is_file() for target in targets)
+
+
+def test_relative_link_mode_resolves_from_replaced_symlink_location(tmp_path: Path) -> None:
+    bundle_dir = tmp_path / "bundle"
+    shutil.copytree(MOSAIC_FIXTURE, bundle_dir)
+    # The old target sits beside the sources, so a base taken from it is accepted but wrong.
+    old_hub = bundle_dir / "source" / "old.html"
+    old_hub.write_text("old hub", encoding="utf-8")
+    hub_path = bundle_dir / "hub.html"
+    hub_path.symlink_to(old_hub)
+
+    assert html_main(_relative_mode_args(bundle_dir, hub_path, "--force")) == 0
+    assert not hub_path.is_symlink()
+    assert old_hub.read_text(encoding="utf-8") == "old hub"
+
+    moved_dir = tmp_path / "relocated"
+    shutil.move(str(bundle_dir), str(moved_dir))
+    assert all(target.is_file() for target in _resolved_link_targets(moved_dir / "hub.html"))
