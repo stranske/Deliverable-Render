@@ -67,7 +67,15 @@ publishing output (native: nonnegative zero-based; compact legacy: positive
 one-based).
 Paths are operator supplied and must be absolute local paths. The adapter does
 not infer a path from a document name or require that a path exists on the
-machine that builds the deliverable.
+machine that builds the deliverable. A missing map entry for a declared document
+is a validation failure before render. A present map entry whose path is absent
+on the build machine is local availability: `render-html-hub` and
+`render-metrics` collect distinct evidence `source_id` values from rendered
+records, match them to mapped paths, and warn on stderr when a cited source
+file is missing (naming each ID once). Add `--strict` to refuse publication in
+that case; an existing `--out` file is left unchanged even with `--force`.
+Uncited documents with missing local files do not trigger the missing-link
+warning.
 For `render-store/v1` stores, `render-html-hub` also checks each mapping whose
 key is a 64-character hexadecimal content hash: when the mapped path is present
 on the build machine, its SHA-256 must match that key before any hub is
@@ -132,4 +140,7 @@ to embedded evidence on metric facts and on cited input returns. When present,
 `evidence.document_ref.sha256` must match `evidence.source_id` for 64-character
 hex digests. Diagnostics name the variable (or cited return) and both conflicting
 fields. A mismatch makes `render-metrics` exit `2` before writing `--out`, leaving
-any previous output unchanged even when `--force` is supplied.
+any previous output unchanged even when `--force` is supplied. After adaptation,
+the command prints a checked/missing count over **cited** return sources only
+(those referenced by rendered metric records), lists missing cited IDs on stderr,
+and honors the same `--strict` local-availability gate as `render-html-hub`.

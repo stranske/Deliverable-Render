@@ -8,7 +8,7 @@ Turn a structured store into the deliverables people actually read: a deep-linke
 
 - **Viewing** an output must never require a hosted service. Every deliverable is a file: an HTML page opened directly from a shared folder, a `.pptx`, a `.docx`, or a spreadsheet. That is a property of the output, and it holds regardless of where the renderer runs.
 - **Rendering** may eventually run wherever it runs best. Nothing server-hosted or database-backed exists in the target environment today, so the renderers are built to run as a local command; but this is a current constraint, not a permanent one, and the owner intends to seek an accommodation from the work IT team where a hosted component would genuinely serve a goal a local command cannot. Where that case arises, record the goal, why local-first cannot reach it, and the specific accommodation required, rather than dropping the capability.
-- Local-file deep links must work. A rendered hub links to a specific page of a specific local source document, and that is the one-click verification path the whole approach depends on.
+- Local-file deep links must work. A rendered hub links to a specific page of a specific local source document, and that is the one-click verification path the whole approach depends on. `render-html-hub` and `render-metrics` warn when a **cited** source file is absent on the build machine (each missing ID once); `--strict` refuses to publish until those files are present. A missing document-path map entry still fails validation before render.
 - WebAssembly is unverified in that environment. Nothing here may depend on Pyodide or stlite until a probe proves it loads there.
 - Synthetic and public inputs only in this repository. No proprietary material is ever committed or used in tests.
 
@@ -108,6 +108,11 @@ do not cover store records. Partial decks remain allowed by default. Add
 `--strict` to require all store records to be covered: uncovered records return
 exit 2 before publication, preserving existing outputs even with `--force`.
 Blank slides explicitly permitted by `allow_empty` still warn in strict mode.
+
+`render-html-hub` adds `--strict` to reject publication when any cited evidence
+source file is missing locally; the default mode still writes the hub and prints
+missing cited IDs on stderr. `render-metrics` applies the same gate and reports
+checked/missing counts over cited return sources only.
 
 ## Offline HTML hub
 

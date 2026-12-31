@@ -8,9 +8,14 @@ from pathlib import Path
 
 from deliverable_render.cli._argparse import StoreOnce, configure_parser, parse_cli_args
 from deliverable_render.cli._output import publish
+from deliverable_render.cli._source_availability import (
+    mapped_document_input_paths,
+    refuse_strict_missing_cited_sources,
+    warn_missing_cited_sources,
+)
 from deliverable_render.html import RenderSpec, render_html
 from deliverable_render.store import Document, Store
-from deliverable_render.store.communication import adapt_profile
+from deliverable_render.store.communication import adapt_store, load_profile
 
 _RELATIVE_URL_TEMPLATE = "{path}#page={page}"
 _ABSOLUTE_URL_TEMPLATE = "file://{path}#page={page}"
@@ -54,6 +59,11 @@ def main(argv: list[str] | None = None) -> int:
         action=StoreOnce,
     )
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Refuse publication when a cited evidence source file is missing locally",
+    )
     parsed = parse_cli_args(parser, argv)
     if isinstance(parsed, int):
         return parsed
@@ -62,8 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         print("render-html-hub: --link-mode relative requires --document-root", file=sys.stderr)
         return 2
     try:
-        store = adapt_profile(args.store, args.document_paths, document_root=args.document_root)
-        source_documents = tuple(Path(document.path) for document in store.documents)
+        data, paths = load_profile(
+            args.store, args.document_paths, document_root=args.document_root
+        )
+        store = adapt_store(data, paths, document_root=args.document_root)
         if args.link_mode == "relative":
             store = _store_with_paths_relative_to_hub(store, args.out.resolve().parent)
             url_template = _RELATIVE_URL_TEMPLATE
@@ -78,10 +90,12 @@ def main(argv: list[str] | None = None) -> int:
             store,
             RenderSpec(title=title, document_url_template=url_template, view=args.view),
         )
+        warn_missing_cited_sources(store, command="render-html-hub")
+        refuse_strict_missing_cited_sources(store, strict=args.strict)
         publish(
             args.out,
             html.encode("utf-8"),
-            (args.store, args.document_paths, *source_documents),
+            (args.store, args.document_paths, *mapped_document_input_paths(paths)),
             force=args.force,
         )
     except (OSError, ValueError, KeyError) as exc:
