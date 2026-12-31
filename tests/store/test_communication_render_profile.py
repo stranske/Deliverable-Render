@@ -46,7 +46,7 @@ def _identity_alias_path(path: Path, alternate_name: str) -> Path:
         try:
             if os.path.samefile(path, alias):
                 return alias
-        except OSError:
+        except FileNotFoundError:
             pass
     if alias.exists():
         alias.unlink()
