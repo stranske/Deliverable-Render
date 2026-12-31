@@ -348,6 +348,10 @@ def _fallback_marker(section: str, markdown: str = "") -> DeliberateBreakSpec | 
 def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | None:
     """Pick a revert target from acceptance wording, skipping label-like backticks."""
 
+    if re.search(r"ignore\s+extras", break_line, re.IGNORECASE):
+        for match in re.finditer(r"`(pa_core/config\.py)(?::\d+)?`", markdown, re.IGNORECASE):
+            return match.group(1)
+
     def _candidate_paths(text: str) -> list[str]:
         paths: list[str] = []
         for path in re.findall(r"`([^`]+)`", text):
@@ -378,11 +382,41 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
     if break_paths:
         return break_paths[0]
 
+    if re.search(r"\bcontract\b", break_line, re.IGNORECASE):
+        for path in _candidate_paths(named_line):
+            if path.lower().endswith(".md"):
+                return path
+
+    text_mutation = re.search(
+        r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
+    )
+    if text_mutation:
+        implementation_paths = [
+            str(path)
+            for path in re.findall(r"`(src/[^`:]+\.py)(?::[^`]+)?`", markdown)
+            if "/" in path and not path.endswith("test_")
+        ]
+        metric_paths = [path for path in implementation_paths if "metric_facts" in path]
+        if metric_paths:
+            return metric_paths[0]
+        if implementation_paths:
+            return implementation_paths[0]
+
     ordered_paths: list[str] = []
     for text in (named_line, markdown):
         ordered_paths.extend(_candidate_paths(text))
 
-    github_workflow_paths = [path for path in ordered_paths if ".github/workflows/" in path]
+    snippet_break = (
+        "result.error" in break_line.lower() or "comparison_verdict" in break_line.lower()
+    )
+    if snippet_break and "pr_verifier" in named_line:
+        for path in ordered_paths:
+            if path.startswith("scripts/") and path.endswith(".py") and "pr_verifier" in path:
+                return path
+
+    github_workflow_paths = [
+        path for path in ordered_paths if ".github/workflows/" in path and not path.endswith("/")
+    ]
     if github_workflow_paths:
         return github_workflow_paths[0]
 
