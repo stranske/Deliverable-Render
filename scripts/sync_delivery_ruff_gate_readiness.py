@@ -60,14 +60,21 @@ class GateRunEvidence:
 class EvidenceReport:
     readiness: ReadinessReport
     gate_runs: tuple[GateRunEvidence, ...]
+    pr_head_sha: str
     pr_check_conclusions: dict[str, str]
     sync_core_unattributed_summary_for_head: bool
     followup_issue_number: int | None
     followup_issue_unattributed_summary_for_head: bool
 
     @property
+    def pr_head_matches_sync_head(self) -> bool:
+        return bool(self.pr_head_sha) and self.pr_head_sha == self.readiness.sync_head_sha
+
+    @property
     def qualifying_gate_run(self) -> GateRunEvidence | None:
         sync_head = self.readiness.sync_head_sha
+        if not sync_head:
+            return None
         for run in self.gate_runs:
             if (
                 run.head_sha == sync_head
@@ -80,6 +87,8 @@ class EvidenceReport:
 
     @property
     def summary_check_pass(self) -> bool:
+        if not self.pr_head_matches_sync_head:
+            return False
         # ``gh pr checks`` exposes the Gate commit status as check name ``summary``.
         if "summary" in self.pr_check_conclusions:
             return self.pr_check_conclusions["summary"] == "success"
@@ -87,11 +96,15 @@ class EvidenceReport:
 
     @property
     def lint_ruff_check_pass(self) -> bool:
+        if not self.pr_head_matches_sync_head:
+            return False
         return _check_passes(self.pr_check_conclusions, _is_lint_ruff_check_name)
 
     @property
     def acceptance_met(self) -> bool:
         if not self.readiness.ready_for_gate_evidence:
+            return False
+        if not self.pr_head_matches_sync_head:
             return False
         if self.qualifying_gate_run is None:
             return False
@@ -218,7 +231,7 @@ def assess_readiness(
 ) -> ReadinessReport:
     head_sha = ref_sha(repo, sync_branch, token=token)
     reachable, status = fix_commit_reachable_from_head(repo, main_fix_sha, head_sha, token=token)
-    has_ignores = pyproject_has_sync_ruff_ignores(repo, sync_branch, token=token)
+    has_ignores = pyproject_has_sync_ruff_ignores(repo, head_sha, token=token)
     return ReadinessReport(
         repo=repo,
         sync_branch=sync_branch,
@@ -321,13 +334,12 @@ def _commit_status_conclusions(
     return conclusions
 
 
-def pr_check_conclusions(
+def commit_check_conclusions(
     repo: str,
-    pr_number: int,
+    head_sha: str,
     *,
     token: str | None = None,
 ) -> dict[str, str]:
-    head_sha = pr_head_sha(repo, pr_number, token=token)
     path = f"/repos/{repo}/commits/{head_sha}/check-runs?per_page=100"
     payload, headers = _request_json_with_headers(path, token=token)
     check_runs = payload.get("check_runs")
@@ -357,6 +369,19 @@ def pr_check_conclusions(
         if context not in conclusions:
             conclusions[context] = conclusion
     return conclusions
+
+
+def pr_check_conclusions(
+    repo: str,
+    pr_number: int,
+    *,
+    expected_head_sha: str | None = None,
+    token: str | None = None,
+) -> dict[str, str]:
+    head_sha = pr_head_sha(repo, pr_number, token=token)
+    if expected_head_sha is not None and head_sha != expected_head_sha:
+        return {}
+    return commit_check_conclusions(repo, head_sha, token=token)
 
 
 def iter_issue_comments(
@@ -466,7 +491,12 @@ def collect_evidence(
         token=token,
         limit=gate_run_limit,
     )
-    checks = pr_check_conclusions(repo, sync_pr_number, token=token)
+    pr_head = pr_head_sha(repo, sync_pr_number, token=token)
+    checks = (
+        commit_check_conclusions(repo, pr_head, token=token)
+        if pr_head == readiness.sync_head_sha
+        else {}
+    )
     unattributed = sync_core_unattributed_summary_for_head(
         repo,
         sync_pr_number,
@@ -487,6 +517,7 @@ def collect_evidence(
     return EvidenceReport(
         readiness=readiness,
         gate_runs=gate_runs,
+        pr_head_sha=pr_head,
         pr_check_conclusions=checks,
         sync_core_unattributed_summary_for_head=unattributed,
         followup_issue_number=followup_checked,
@@ -518,6 +549,8 @@ def _evidence_to_json(report: EvidenceReport) -> dict[str, Any]:
         },
         "gate_runs": gate_runs,
         "qualifying_gate_run_id": qualifying.run_id if qualifying else None,
+        "pr_head_sha": report.pr_head_sha,
+        "pr_head_matches_sync_head": report.pr_head_matches_sync_head,
         "pr_check_conclusions": report.pr_check_conclusions,
         "summary_check_pass": report.summary_check_pass,
         "lint_ruff_check_pass": report.lint_ruff_check_pass,
@@ -574,6 +607,10 @@ def _main(argv: list[str] | None = None) -> int:
                     f"workflow={run.workflow_conclusion} summary_job={run.summary_job_conclusion} "
                     f"fix_on_head={run.fix_commit_on_head_ancestry}"
                 )
+            print(
+                f"pr_head={evidence.pr_head_sha[:12]} "
+                f"pr_head_matches_sync_head={evidence.pr_head_matches_sync_head}"
+            )
             print(f"summary_check_pass={evidence.summary_check_pass}")
             print(f"lint_ruff_check_pass={evidence.lint_ruff_check_pass}")
             print(
