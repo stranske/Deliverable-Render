@@ -315,6 +315,20 @@ def test_html_hub_strict_passes_when_only_uncited_source_missing(
     assert output.is_file()
 
 
+def test_html_hub_strict_still_fails_when_required_mapping_key_absent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mapping = tmp_path / "paths.json"
+    mapping.write_text("{}", encoding="utf-8")
+    output = tmp_path / "hub.html"
+
+    assert html_main(_html_hub_args(STORE, mapping, output, "--strict")) == 2
+    assert not output.exists()
+    err = capsys.readouterr().err
+    assert "document-path mapping missing" in err
+    assert "missing cited source" not in err
+
+
 def test_deliberate_break_strict_missing_cited_must_fail_then_restore(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
