@@ -1484,6 +1484,45 @@ def test_render_metrics_strict_passes_when_cited_mirrors_are_complete(
     assert output_path.is_file()
 
 
+def test_deliberate_break_strict_missing_cited_metrics_must_fail_then_restore(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break gate: skipping strict refusal must publish metrics HTML with dead links."""
+    import deliverable_render.cli.render_metrics as render_metrics_cli
+
+    def noop_refuse(_store, *, strict: bool) -> None:
+        return None
+
+    metrics_path, returns_path, doc_root, first_pdf, _second_pdf = _build_fixture(tmp_path)
+    first_pdf.unlink()
+    output_path = tmp_path / "strict-metrics.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+        "--strict",
+    ]
+
+    monkeypatch.setattr(render_metrics_cli, "refuse_strict_missing_cited_sources", noop_refuse)
+    assert render_metrics_main(argv) == 0
+    assert output_path.is_file()
+    capsys.readouterr()
+
+    monkeypatch.undo()
+    output_path.unlink(missing_ok=True)
+    assert render_metrics_main(argv) == 2
+    err = capsys.readouterr().err
+    assert "strict mode rejects missing cited source files" in err
+    assert not output_path.exists()
+
+
 def test_render_metrics_cli_validation_failure_publishes_no_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

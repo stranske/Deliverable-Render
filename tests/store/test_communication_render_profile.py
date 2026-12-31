@@ -315,6 +315,38 @@ def test_html_hub_strict_passes_when_only_uncited_source_missing(
     assert output.is_file()
 
 
+def test_deliberate_break_strict_missing_cited_must_fail_then_restore(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliberate-break gate: skipping strict refusal must publish hubs with dead links."""
+    import deliverable_render.cli.render_html as render_html_cli
+
+    def noop_refuse(_store, *, strict: bool) -> None:
+        return None
+
+    mapping = tmp_path / "paths.json"
+    mapping.write_text(
+        json.dumps({"doc-1": str(tmp_path / "missing-local.pdf")}),
+        encoding="utf-8",
+    )
+    hub_out = tmp_path / "hub.html"
+    hub_argv = _html_hub_args(STORE, mapping, hub_out, "--strict")
+
+    monkeypatch.setattr(render_html_cli, "refuse_strict_missing_cited_sources", noop_refuse)
+    assert html_main(hub_argv) == 0
+    assert hub_out.is_file()
+    capsys.readouterr()
+
+    monkeypatch.undo()
+    hub_out.unlink(missing_ok=True)
+    assert html_main(hub_argv) == 2
+    err = capsys.readouterr().err
+    assert "strict mode rejects missing cited source files" in err
+    assert not hub_out.exists()
+
+
 def test_pptx_cli_publish_failure_has_no_success_summary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
