@@ -5,11 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import urllib.parse
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pptx import Presentation
 
 from deliverable_render.cli.render_docx import main as docx_main
@@ -470,3 +473,116 @@ def test_versioned_store_renders_deck_and_memo_with_document_root(tmp_path: Path
     for path, digest in digests.items():
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
     assert hashlib.sha256(source_b.read_bytes()).hexdigest() == bundle.sha_b
+
+
+MOSAIC_FIXTURE = FIXTURES / "upstream" / "mosaic-output"
+
+
+def test_relative_link_mode_requires_document_root(tmp_path: Path) -> None:
+    output_path = tmp_path / "hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(MOSAIC_FIXTURE / "render-store.json"),
+                "--document-paths",
+                str(MOSAIC_FIXTURE / "document-paths.json"),
+                "--link-mode",
+                "relative",
+                "--out",
+                str(output_path),
+            ]
+        )
+        == 2
+    )
+    assert not output_path.exists()
+
+
+def test_relative_link_mode_survives_folder_move(tmp_path: Path) -> None:
+    bundle_dir = tmp_path / "mosaic-bundle"
+    shutil.copytree(MOSAIC_FIXTURE, bundle_dir)
+    hub_path = bundle_dir / "hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(bundle_dir / "render-store.json"),
+                "--document-paths",
+                str(bundle_dir / "document-paths.json"),
+                "--document-root",
+                str(bundle_dir),
+                "--link-mode",
+                "relative",
+                "--out",
+                str(hub_path),
+            ]
+        )
+        == 0
+    )
+
+    moved_dir = tmp_path / "relocated"
+    shutil.move(str(bundle_dir), str(moved_dir))
+    hub_path = moved_dir / "hub.html"
+    html = hub_path.read_text(encoding="utf-8")
+    collector = _LinkCollector()
+    collector.feed(html)
+    assert collector.hrefs
+
+    for href in collector.hrefs:
+        assert not href.startswith("file:")
+        path_part, sep, fragment = href.partition("#")
+        assert sep and fragment.startswith("page=")
+        target = (hub_path.parent / urllib.parse.unquote(path_part)).resolve()
+        assert target.is_file(), href
+
+
+def test_relative_link_mode_refuses_out_of_tree_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle_dir = tmp_path / "bundle"
+    shutil.copytree(MOSAIC_FIXTURE, bundle_dir)
+    paths: dict[str, str] = json.loads(
+        (bundle_dir / "document-paths.json").read_text(encoding="utf-8")
+    )
+    source_id, rel_path = next(iter(paths.items()))
+    outside = tmp_path / "outside.pdf"
+    shutil.copy(bundle_dir / rel_path, outside)
+    paths[source_id] = str(outside.resolve())
+    (bundle_dir / "document-paths-local.json").write_text(json.dumps(paths), encoding="utf-8")
+    hub_path = bundle_dir / "hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(bundle_dir / "render-store.json"),
+                "--document-paths",
+                str(bundle_dir / "document-paths-local.json"),
+                "--document-root",
+                str(bundle_dir),
+                "--link-mode",
+                "relative",
+                "--out",
+                str(hub_path),
+            ]
+        )
+        == 2
+    )
+    assert not hub_path.exists()
+    assert source_id in capsys.readouterr().err
+
+
+def test_default_link_mode_output_unchanged_for_mosaic_fixture(tmp_path: Path) -> None:
+    implicit_out = tmp_path / "implicit.html"
+    explicit_out = tmp_path / "explicit.html"
+    common = [
+        "--store",
+        str(MOSAIC_FIXTURE / "render-store.json"),
+        "--document-paths",
+        str(MOSAIC_FIXTURE / "document-paths.json"),
+        "--document-root",
+        str(MOSAIC_FIXTURE),
+    ]
+    assert html_main([*common, "--out", str(implicit_out)]) == 0
+    assert html_main([*common, "--link-mode", "absolute", "--out", str(explicit_out)]) == 0
+    assert implicit_out.read_bytes() == explicit_out.read_bytes()
+    assert b"file://" in implicit_out.read_bytes()

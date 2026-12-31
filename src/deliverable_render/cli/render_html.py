@@ -9,7 +9,34 @@ from pathlib import Path
 from deliverable_render.cli._argparse import StoreOnce, configure_parser, parse_cli_args
 from deliverable_render.cli._output import publish
 from deliverable_render.html import RenderSpec, render_html
+from deliverable_render.store import Document, Store
 from deliverable_render.store.communication import adapt_profile
+
+_RELATIVE_URL_TEMPLATE = "{path}#page={page}"
+_ABSOLUTE_URL_TEMPLATE = "file://{path}#page={page}"
+
+
+def _store_with_paths_relative_to_hub(store: Store, hub_dir: Path) -> Store:
+    """Rewrite document paths to POSIX paths relative to the hub output folder."""
+    resolved_hub_dir = hub_dir.resolve()
+    relative_documents: list[Document] = []
+    for document in store.documents:
+        absolute_path = Path(document.path).resolve()
+        try:
+            relative = absolute_path.relative_to(resolved_hub_dir)
+        except ValueError as exc:
+            raise ValueError(
+                "source " f"{document.stable_id!r} cannot be linked relative to the output folder"
+            ) from exc
+        relative_documents.append(Document(document.stable_id, relative.as_posix()))
+    return Store(
+        records=store.records,
+        documents=tuple(relative_documents),
+        fund=store.fund,
+        periods=store.periods,
+        themes=store.themes,
+        gaps=store.gaps,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,13 +47,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, action=StoreOnce)
     parser.add_argument("--title", default=None, action=StoreOnce)
     parser.add_argument("--view", choices=("list", "grid"), default="list", action=StoreOnce)
+    parser.add_argument(
+        "--link-mode",
+        choices=("absolute", "relative"),
+        default="absolute",
+        action=StoreOnce,
+    )
     parser.add_argument("--force", action="store_true")
     parsed = parse_cli_args(parser, argv)
     if isinstance(parsed, int):
         return parsed
     args = parsed
+    if args.link_mode == "relative" and args.document_root is None:
+        print("render-html-hub: --link-mode relative requires --document-root", file=sys.stderr)
+        return 2
     try:
         store = adapt_profile(args.store, args.document_paths, document_root=args.document_root)
+        source_documents = tuple(Path(document.path) for document in store.documents)
+        if args.link_mode == "relative":
+            store = _store_with_paths_relative_to_hub(store, args.out.resolve().parent)
+            url_template = _RELATIVE_URL_TEMPLATE
+        else:
+            url_template = _ABSOLUTE_URL_TEMPLATE
         title = (
             args.title
             if args.title is not None
@@ -34,11 +76,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         html = render_html(
             store,
-            RenderSpec(
-                title=title, document_url_template="file://{path}#page={page}", view=args.view
-            ),
+            RenderSpec(title=title, document_url_template=url_template, view=args.view),
         )
-        source_documents = tuple(Path(document.path) for document in store.documents)
         publish(
             args.out,
             html.encode("utf-8"),

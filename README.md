@@ -18,11 +18,18 @@ A store written by another repository opts into cross-repo rules by setting top-
 
 - **`fact_ref` rule:** in a `render-store/v1` store, a native `evidence-object/v1` pointer's `fact_ref` names the upstream fact (any non-empty string, such as `var:<64 hex>`) instead of having to match the enclosing `entries/<id>/mentions/<n>` path. Validation accepts it without rewriting, while adaptation into `Store` and rendered HTML discards it. Zero-based `locator.page` indices still render as one-based `#page=<n>` links.
 - **`--document-root`:** pass `--document-root <folder>` to `render-html-hub` to resolve relative paths in `--document-paths` (such as `source/<sha256>.pdf`) against that folder. Containment applies to relative paths only: relative paths resolving to or outside the root are refused, while absolute paths remain accepted as given; omitting `--document-root` keeps the absolute-path requirement.
+- **`--link-mode relative`:** opt-in on `render-html-hub` only; requires `--document-root`. Evidence links become percent-encoded paths relative to the output folder (the parent of `--out`), with `#page=<n>` unchanged, so copying the hub and its sources together keeps links working. The default `absolute` mode still emits `file://` URIs. Sources that cannot be expressed relative to the output folder are refused with a message naming the source ID.
 
 ```bash
 render-html-hub --store store.json --document-paths document-paths.json \
   --document-root . --out hub.html
+
+# Relative links for a folder you may move or share (hub and sources stay together):
+render-html-hub --store store.json --document-paths document-paths.json \
+  --document-root . --link-mode relative --out hub.html
 ```
+
+Manual check (2026-12-31): not exercised in this environment — confirm locally that opening `hub.html` from disk and following a `source/…pdf#page=N` link lands on page N in your browser.
 
 ### Upstream store fixture
 
