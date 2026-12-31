@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
+import sys
+from pathlib import Path
+
+from deliverable_render.cli._argparse import StoreOnce, configure_parser, parse_cli_args
+from deliverable_render.cli._output import publish
+
 # Minimal valid WebAssembly module (empty module) inlined as bytes for offline use.
 _WASM_BYTES = bytes([0, 97, 115, 109, 1, 0, 0, 0])
 _WASM_JS_ARRAY = ",".join(str(b) for b in _WASM_BYTES)
@@ -348,3 +355,36 @@ document.getElementById("copy-summary").addEventListener("click", function() {{
 </body>
 </html>
 """
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = configure_parser(
+        argparse.ArgumentParser(description="Build the offline capability probe HTML file")
+    )
+    parser.add_argument("--out", required=True, type=Path, action=StoreOnce)
+    parser.add_argument(
+        "--no-pyodide",
+        action="store_true",
+        help="Omit the optional Pyodide stage from the generated page",
+    )
+    parser.add_argument("--force", action="store_true")
+    parsed = parse_cli_args(parser, argv)
+    if isinstance(parsed, int):
+        return parsed
+    args = parsed
+    try:
+        html = build_probe(include_pyodide_stage=not args.no_pyodide)
+        publish(
+            args.out,
+            html.encode("utf-8"),
+            (),
+            force=args.force,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"build-probe: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
