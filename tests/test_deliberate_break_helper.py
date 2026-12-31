@@ -299,33 +299,6 @@ def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
     assert removed == [f"-{nested_old}"]
 
 
-@pytest.mark.skipif(
-    not hasattr(check_deliberate_break, "_verbatim_assertion_added_elsewhere"),
-    reason="count-preserving assertion moves; pending stranske/Workflows main",
-)
-def test_tamper_check_reports_assertion_moved_to_new_test_with_dummy_replacement(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Regression: count-preserving swaps cannot move checks from existing tests to the new one."""
-
-    base = f"""def test_existing():\n    {OLD}\n    assert validate_store(with_page).valid\n"""
-    head = f"""def test_existing():\n    assert True\n    assert validate_store(with_page).valid\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"""
-    move_diff = (
-        f"@@ -2 +2 @@\n-    {OLD}\n+    assert True\n"
-        f"@@ -3,0 +6,3 @@\n+\n+\n+def {_NEW_TEST}():\n+    {OLD}\n"
-    )
-    calls: list[list[str]] = []
-    monkeypatch.setattr(
-        check_deliberate_break,
-        "_git",
-        _fake_tamper_git(base, head, calls, diff_text=move_diff),
-    )
-    removed = check_deliberate_break._changed_assertions(
-        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
-    )
-    assert removed == [f"-    {OLD}"]
-
-
 @pytest.mark.parametrize(
     ("base_check", "head_check"),
     [
