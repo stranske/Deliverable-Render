@@ -181,7 +181,8 @@ def test_packaged_console_entry_rejects_orphan(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "page,document_page", [(0, None), (2, None), (0, 0), (2, 2), (0, 9), (9, 0)]
+    "page,document_page",
+    [(0, None), (2, None), (0, 0), (2, 2), (0, 9), (9, 0), (2, 9.0), (2.0, 9)],
 )
 @pytest.mark.parametrize("excerpt", ["Assets of $36B", "", None], ids=["quoted", "empty", "null"])
 @pytest.mark.parametrize("location", ["mentions", "pub"])
@@ -213,7 +214,7 @@ def test_native_pages_validate_without_mutating_provenance(
 
     assert list(Draft202012Validator(evidence_schema()).iter_errors(pointer)) == []
     report = validate_store(path)
-    if document_page is not None and page != document_page:
+    if document_page is not None and int(page) != int(document_page):
         assert not report.valid, "conflicting native page anchors must fail validation"
         pointer_path = (
             "/entries/0/mentions/0/src" if location == "mentions" else "/entries/0/pub/src"
@@ -234,7 +235,7 @@ def test_native_pages_validate_without_mutating_provenance(
     assert path.read_bytes() == original_bytes
 
 
-@pytest.mark.parametrize("page,document_page", [(0, 9), (9, 0)])
+@pytest.mark.parametrize("page,document_page", [(0, 9), (9, 0), (2, 9.0)])
 @pytest.mark.parametrize("location", ["mentions", "pub"])
 @pytest.mark.parametrize("entrypoint", ["module", "script"])
 def test_native_pages_validation_cli_reports_conflicting_pointer(

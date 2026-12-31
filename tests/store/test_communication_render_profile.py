@@ -1767,7 +1767,8 @@ def _native_pages_store(page, document_page, pointer_path):
 
 
 @pytest.mark.parametrize(
-    "page,document_page", [(0, None), (2, None), (0, 0), (2, 2), (0, 9), (9, 0)]
+    "page,document_page",
+    [(0, None), (2, None), (0, 0), (2, 2), (0, 9), (9, 0), (2, 9.0)],
 )
 @pytest.mark.parametrize("pointer_path", [("mentions", 0, "src"), ("pub", "src")])
 def test_native_pages_render_once_at_adapter_boundary(
@@ -1779,7 +1780,7 @@ def test_native_pages_render_once_at_adapter_boundary(
     store_path.write_text(json.dumps(data), encoding="utf-8")
     original_bytes = store_path.read_bytes()
     paths = json.loads(PATHS.read_text(encoding="utf-8"))
-    if document_page is not None and page != document_page:
+    if document_page is not None and int(page) != int(document_page):
         with pytest.raises(CommunicationRenderError) as caught:
             adapt_store(data, paths)
         assert str(caught.value) == (
@@ -1805,7 +1806,7 @@ def test_native_pages_render_once_at_adapter_boundary(
     assert store_path.read_bytes() == original_bytes
 
 
-@pytest.mark.parametrize("page,document_page", [(0, 9), (9, 0)])
+@pytest.mark.parametrize("page,document_page", [(0, 9), (9, 0), (2, 9.0)])
 @pytest.mark.parametrize("pointer_path", [("mentions", 0, "src"), ("pub", "src")])
 @pytest.mark.parametrize("format_name", ["html", "pptx", "docx"])
 @pytest.mark.parametrize("existing_output", [False, True])

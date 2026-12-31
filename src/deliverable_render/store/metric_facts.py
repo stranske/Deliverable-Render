@@ -428,9 +428,26 @@ def adapt_metric_facts(
                     f"returns[{ref_id}].evidence.locator.page must be a nonnegative integer"
                 )
             document_ref = input_evidence.get("document_ref")
-            if isinstance(document_ref, dict):
+            if isinstance(document_ref, dict) and "page" in document_ref:
+                document_page_field = f"returns[{ref_id}].evidence.document_ref.page"
                 document_page = document_ref.get("page")
-                if type(document_page) is int and document_page != page:
+                if type(document_page) is bool or isinstance(document_page, str):
+                    raise StoreValidationError(
+                        f"{document_page_field} must be a nonnegative integer"
+                    )
+                if type(document_page) is int:
+                    document_page_int = document_page
+                elif type(document_page) is float and document_page.is_integer():
+                    document_page_int = int(document_page)
+                else:
+                    raise StoreValidationError(
+                        f"{document_page_field} must be a nonnegative integer"
+                    )
+                if document_page_int < 0:
+                    raise StoreValidationError(
+                        f"{document_page_field} must be a nonnegative integer"
+                    )
+                if document_page_int != page:
                     raise StoreValidationError(
                         f"returns[{ref_id}]: locator.page={page} conflicts with "
                         f"document_ref.page={document_page}"
