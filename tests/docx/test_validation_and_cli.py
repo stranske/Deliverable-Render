@@ -164,7 +164,17 @@ def _filesystem_is_case_insensitive(directory: Path) -> bool:
 
 def test_cli_case_only_distinct_paths_remain_usable(tmp_path: Path) -> None:
     if _filesystem_is_case_insensitive(tmp_path):
-        pytest.skip("case-insensitive volume already covered by identity-alias tests")
+        # Two distinct files that differ only by case cannot exist here; identity-alias
+        # coverage applies instead. Case-sensitive CI runs the branch below (A3).
+        store = tmp_path / "store.json"
+        out = tmp_path / "distinct-memo.docx"
+        store.write_bytes(FIXTURE.read_bytes())
+        out.write_bytes(b"replace-me")
+        assert main(["--store", str(store), "--out", str(out), "--force"]) == 0
+        assert store.read_bytes() == FIXTURE.read_bytes()
+        assert out.read_bytes().startswith(b"PK")
+        assert not os.path.samefile(store, out)
+        return
     store_lower = tmp_path / "store.json"
     store_upper = tmp_path / "STORE.JSON"
     store_lower.write_bytes(FIXTURE.read_bytes())
