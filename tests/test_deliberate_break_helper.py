@@ -171,7 +171,15 @@ def {_NEW_TEST}():
 """
 
 
-def _fake_tamper_git(base_source: str, head_source: str, calls: list[list[str]]) -> object:
+def _fake_tamper_git(
+    base_source: str,
+    head_source: str,
+    calls: list[list[str]],
+    *,
+    diff_text: str | None = None,
+) -> object:
+    if diff_text is None:
+        diff_text = f"@@ -3 +3 @@\n-    {OLD}\n+    {NEW}\n"
     expected = {
         ("diff", "--name-status", "base...head", "--", _TAMPER_FILE): f"M\t{_TAMPER_FILE}\n",
         (
@@ -181,7 +189,7 @@ def _fake_tamper_git(base_source: str, head_source: str, calls: list[list[str]])
             "base...head",
             "--",
             _TAMPER_FILE,
-        ): f"@@ -3 +3 @@\n-    {OLD}\n+    {NEW}\n",
+        ): diff_text,
         ("merge-base", "base", "head"): "base-sha\n",
         ("show", f"base-sha:{_TAMPER_FILE}"): base_source,
         ("show", f"head:{_TAMPER_FILE}"): head_source,
@@ -239,6 +247,56 @@ def test_tamper_check_reports_assertion_dropped_from_existing_test(
         "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
     )
     assert removed == [f"-    {OLD}"]
+
+
+def test_tamper_check_reports_module_level_assertion_removed_with_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #286: blanket new-test exemption must not clear module-level removals.
+
+    Merged PR #247 returned ``[]`` from ``_changed_assertions`` whenever the deliberate-break
+    test was new and existing tests kept assertion counts, which hid module-level removals.
+    This test fails on that script revision and passes with lineno-aware exemptions.
+
+    Verified locally:
+    ``git show df6ca5c:scripts/check_deliberate_break.py > scripts/check_deliberate_break.py``
+    then ``python -m pytest`` this case (expect failure); restore HEAD and re-run (expect pass).
+    """
+
+    base = f"{OLD}\n\ndef test_existing():\n    assert True\n"
+    head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    assert True\n"
+    module_diff = f"@@ -1 +0,0 @@\n-{OLD}\n"
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=module_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-{OLD}"]
+
+
+def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #286: lineno-aware exempts must not clear nested-def removals."""
+
+    nested_old = f"        {OLD}"
+    base = f"def test_existing():\n    def inner():\n{nested_old}\n    inner()\n"
+    head = f"def test_existing():\n    def inner():\n        pass\n    inner()\n\n\ndef {_NEW_TEST}():\n    assert True\n"
+    nested_diff = f"@@ -3 +3 @@\n-{nested_old}\n+        pass\n"
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=nested_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-{nested_old}"]
 
 
 @pytest.mark.parametrize(
