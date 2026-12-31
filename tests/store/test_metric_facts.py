@@ -1397,8 +1397,9 @@ def test_missing_source_file_is_reported(
     assert exit_code == 0
     assert output_path.is_file()
     err = capsys.readouterr().err
-    assert "1 source document(s) checked" in err and "1 missing" in err
-    assert first_sha in err
+    assert "1 source document(s) checked, 1 missing" in err
+    assert "missing cited source file(s) (1)" in err
+    assert err.count(first_sha) == 1
 
 
 def test_render_metrics_counts_only_cited_returns(
