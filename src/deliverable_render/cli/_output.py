@@ -10,8 +10,17 @@ from pathlib import Path
 
 def publish(output: Path, content: bytes, inputs: tuple[Path, ...], *, force: bool = False) -> None:
     target = output.resolve()
-    if any(target == item.resolve() for item in inputs):
-        raise ValueError("output path aliases a rendering input")
+    for item in inputs:
+        resolved = item.resolve()
+        if target == resolved:
+            raise ValueError("output path aliases a rendering input")
+        if not item.exists():
+            continue
+        try:
+            if output.exists() and os.path.samefile(output, item):
+                raise ValueError("output path aliases a rendering input")
+        except FileNotFoundError:
+            continue
     output.parent.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(prefix=f".{output.name}.", dir=output.parent)
     try:

@@ -2,6 +2,7 @@
 
 import errno
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,21 @@ from deliverable_render.docx.memo import (
 from deliverable_render.store import StoreValidationError, StructuredStore
 
 FIXTURE = Path("tests/fixtures/stores/consultant_change_minimal.json")
+
+
+def _identity_alias_path(path: Path, alternate_name: str) -> Path:
+    """Path that shares inode with ``path`` (case alias or hard link)."""
+    alias = path.parent / alternate_name
+    if path.exists() and alias.exists():
+        try:
+            if os.path.samefile(path, alias):
+                return alias
+        except OSError:
+            pass
+    if alias.exists():
+        alias.unlink()
+    os.link(path, alias)
+    return alias
 
 
 def test_validation_malformed_row_fields() -> None:
@@ -113,6 +129,50 @@ def test_cli_cannot_replace_its_input_store(tmp_path: Path) -> None:
 
     assert main(["--store", str(store), "--out", str(store), "--force"]) == 2
     assert store.read_bytes() == original
+
+
+def test_cli_cannot_replace_its_input_store_identity_alias(tmp_path: Path) -> None:
+    store = tmp_path / "store.json"
+    original = FIXTURE.read_bytes()
+    store.write_bytes(original)
+    alias = _identity_alias_path(store, "STORE.json")
+
+    assert main(["--store", str(store), "--out", str(alias), "--force"]) == 2
+    assert store.read_bytes() == original
+
+
+def test_cli_force_replaces_distinct_existing_output(tmp_path: Path) -> None:
+    store = tmp_path / "store.json"
+    store.write_bytes(FIXTURE.read_bytes())
+    out = tmp_path / "memo.docx"
+    out.write_bytes(b"replace-me")
+
+    assert main(["--store", str(store), "--out", str(out), "--force"]) == 0
+    assert out.read_bytes().startswith(b"PK")
+    assert not os.path.samefile(store, out)
+
+
+def _filesystem_is_case_insensitive(directory: Path) -> bool:
+    probe = directory / "case_probe_a"
+    probe.write_text("a", encoding="utf-8")
+    try:
+        return (directory / "CASE_PROBE_A").exists()
+    finally:
+        probe.unlink(missing_ok=True)
+        (directory / "CASE_PROBE_A").unlink(missing_ok=True)
+
+
+def test_cli_case_only_distinct_paths_remain_usable(tmp_path: Path) -> None:
+    if _filesystem_is_case_insensitive(tmp_path):
+        pytest.skip("case-insensitive volume already covered by identity-alias tests")
+    store_lower = tmp_path / "store.json"
+    store_upper = tmp_path / "STORE.JSON"
+    store_lower.write_bytes(FIXTURE.read_bytes())
+    store_upper.write_bytes(b"distinct-planned-output")
+
+    assert main(["--store", str(store_lower), "--out", str(store_upper), "--force"]) == 0
+    assert store_lower.read_bytes() == FIXTURE.read_bytes()
+    assert store_upper.read_bytes().startswith(b"PK")
 
 
 @pytest.mark.parametrize(
