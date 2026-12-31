@@ -915,6 +915,193 @@ def test_publication_render_falls_back_from_blank_detail_to_state() -> None:
     assert publication_record.text == "Published via state fallback"
 
 
+def _unsourced_publication_store(
+    tmp_path: Path, *, detail: str | None = None, state: str | None = None
+) -> Path:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    entry = data["entries"][0]
+    publication: dict[str, object] = {}
+    if detail is not None:
+        publication["detail"] = detail
+    if state is not None:
+        publication["state"] = state
+    entry["pub"] = publication
+    store_path = tmp_path / "unsourced-publication.json"
+    store_path.write_text(json.dumps(data), encoding="utf-8")
+    return store_path
+
+
+def test_unsourced_publication_detail_renders_with_no_evidence_in_html(
+    tmp_path: Path,
+) -> None:
+    store_path = _unsourced_publication_store(
+        tmp_path, detail="Fee letter withdrawn", state="WITHDRAWN"
+    )
+    html_path = tmp_path / "hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(store_path),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(html_path),
+            ]
+        )
+        == 0
+    )
+    html = html_path.read_text(encoding="utf-8")
+    assert "Fee letter withdrawn" in html
+    assert "entry-1/publication" in html
+    publication_row = next(row for row in html.split("</tr>") if "entry-1/publication" in row)
+    assert "No evidence" in publication_row
+
+
+def test_unsourced_publication_state_renders_with_no_evidence_in_html(
+    tmp_path: Path,
+) -> None:
+    store_path = _unsourced_publication_store(tmp_path, state="WITHDRAWN")
+    html_path = tmp_path / "hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(store_path),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(html_path),
+            ]
+        )
+        == 0
+    )
+    html = html_path.read_text(encoding="utf-8")
+    assert "WITHDRAWN" in html
+    publication_row = next(row for row in html.split("</tr>") if "entry-1/publication" in row)
+    assert "No evidence" in publication_row
+
+
+def test_unsourced_publication_in_deck_uncovered_warning_and_slide_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store_path = _unsourced_publication_store(
+        tmp_path, detail="Fee letter withdrawn", state="WITHDRAWN"
+    )
+    partial_manifest = tmp_path / "capital-only.json"
+    partial_manifest.write_text(
+        json.dumps(
+            {
+                "slides": [
+                    {
+                        "slide_id": "capital",
+                        "title": "Capital",
+                        "layout": "Title and Content",
+                        "source": f"record:{CAPITAL_MENTION}",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    uncovered_output = tmp_path / "partial.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(store_path),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(partial_manifest),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(uncovered_output),
+            ]
+        )
+        == 0
+    )
+    uncovered_err = capsys.readouterr().err
+    assert '"entry-1/publication"' in uncovered_err
+
+    pub_manifest = tmp_path / "publication-slide.json"
+    pub_manifest.write_text(
+        json.dumps(
+            {
+                "slides": [
+                    {
+                        "slide_id": "publication",
+                        "title": "Publication",
+                        "layout": "Title and Content",
+                        "source": "record:entry-1/publication",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    pub_output = tmp_path / "publication.pptx"
+    assert (
+        pptx_main(
+            [
+                "--store",
+                str(store_path),
+                "--document-paths",
+                str(PATHS),
+                "--manifest",
+                str(pub_manifest),
+                "--template",
+                str(TEMPLATE),
+                "--out",
+                str(pub_output),
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().err == (
+        "render-pptx-deck: warning: uncovered_record_ids (2): "
+        '["entry-1/mention/f3359b9b00ee729d", "entry-1/thesis"]; '
+        "allow_empty blank slides: 0\n"
+    )
+    slide_text = " ".join(
+        shape.text for shape in Presentation(pub_output).slides[0].shapes if hasattr(shape, "text")
+    )
+    assert "Fee letter withdrawn" in slide_text
+
+
+def test_valid_evidence_fixture_renders_unsourced_publication_state(
+    tmp_path: Path,
+) -> None:
+    store_path = FIXTURES / "valid_evidence_store.json"
+    assert validate_store(store_path).valid
+    adapted = adapt_profile(store_path, PATHS)
+    publication_record = next(
+        record for record in adapted.records if record.record_id == "entry-1/publication"
+    )
+    assert publication_record.text == "COMPLETED"
+    assert publication_record.evidence == ()
+
+    html_path = tmp_path / "hub.html"
+    assert (
+        html_main(
+            [
+                "--store",
+                str(store_path),
+                "--document-paths",
+                str(PATHS),
+                "--out",
+                str(html_path),
+            ]
+        )
+        == 0
+    )
+    html = html_path.read_text(encoding="utf-8")
+    assert "COMPLETED" in html
+    publication_row = next(row for row in html.split("</tr>") if "entry-1/publication" in row)
+    assert "No evidence" in publication_row
+
+
 def test_validator_rejects_duplicate_document_identity(tmp_path: Path) -> None:
     data = json.loads(STORE.read_text(encoding="utf-8"))
     data["documents"].append({"name": "doc-1"})
@@ -976,6 +1163,21 @@ def test_validator_rejects_thesis_or_pub_without_resolvable_period(tmp_path: Pat
     assert any(
         issue.code == "missing-entry-period" and issue.path.endswith("/pub")
         for issue in pub_report.issues
+    )
+
+    unsourced_pub_only = deepcopy(base)
+    for entry in unsourced_pub_only["entries"]:
+        entry.pop("thesis", None)
+        publication = entry.get("pub")
+        assert isinstance(publication, dict)
+        publication.pop("src", None)
+    unsourced_path = tmp_path / "unsourced-pub-without-period.json"
+    unsourced_path.write_text(json.dumps(unsourced_pub_only), encoding="utf-8")
+    unsourced_report = validate_store(unsourced_path)
+    assert not unsourced_report.valid
+    assert any(
+        issue.code == "missing-entry-period" and issue.path.endswith("/pub")
+        for issue in unsourced_report.issues
     )
 
 

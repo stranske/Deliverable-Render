@@ -79,7 +79,9 @@ point used by the HTML and PPTX commands.
 
 Record IDs for a deck manifest are keyed on the required `entries[].id`, never
 on array positions. An entry with a thesis becomes `record:<entry-id>/thesis`,
-and publication evidence becomes `record:<entry-id>/publication`. Each mention
+and a publication with nonempty `detail` or `state` becomes
+`record:<entry-id>/publication`, whether or not `pub` includes `src` evidence.
+Each mention
 becomes `record:<entry-id>/mention/<key>`, where `<key>` is the first 16 hex
 digits of a SHA-256 over the mention's period (`q`), `text`, and evidence
 source ID and page (or no source). The key excludes array indexes and the

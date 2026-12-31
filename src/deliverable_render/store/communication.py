@@ -350,26 +350,31 @@ def adapt_store(
                 f"entries[{entry_index}].thesis",
             )
         publication = entry.get("pub")
-        if isinstance(publication, dict) and "src" in publication:
+        if isinstance(publication, dict):
             detail = publication.get("detail")
             if not isinstance(detail, str) or not detail.strip():
                 detail = publication.get("state")
             fact_ref = f"entries/{entry_id}/pub"
-            add(
-                Record(
-                    f"{entry_id}/publication",
-                    entry_id,
-                    _text(entry.get("last") or entry.get("first"), f"{fact_ref} period"),
-                    section,
-                    _text(detail, f"{fact_ref} detail"),
-                    (
-                        _evidence(
-                            publication["src"], fact_ref, known, upstream_fact_ref=upstream_fact_ref
-                        ),
+            pointer = publication.get("src")
+            if isinstance(detail, str) and detail.strip():
+                evidence = (
+                    (_evidence(pointer, fact_ref, known, upstream_fact_ref=upstream_fact_ref),)
+                    if isinstance(pointer, dict)
+                    else ()
+                )
+                add(
+                    Record(
+                        f"{entry_id}/publication",
+                        entry_id,
+                        _text(entry.get("last") or entry.get("first"), f"{fact_ref} period"),
+                        section,
+                        _text(detail, f"{fact_ref} detail"),
+                        evidence,
                     ),
-                ),
-                f"entries[{entry_index}].pub",
-            )
+                    f"entries[{entry_index}].pub",
+                )
+            elif isinstance(pointer, dict):
+                _text(detail, f"{fact_ref} detail")
     if not records:
         raise CommunicationRenderError("communication store has no renderable entry text")
     return Store(
