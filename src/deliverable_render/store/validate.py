@@ -21,6 +21,8 @@ _MONEY_CONTEXT = re.compile(
     r"\s*(?:of|at|:|=)?\s*\$?B\b",
     re.IGNORECASE,
 )
+_CONTENT_HASH_SOURCE_ID = re.compile(r"^[0-9a-fA-F]{64}$")
+_SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,10 @@ class EvidencePageConflictError(ValueError):
     """Native page anchors disagree; neither may be chosen for publication."""
 
 
+class EvidenceDigestConflictError(ValueError):
+    """Optional document_ref.sha256 disagrees with a content-addressed source_id."""
+
+
 def _validate_native_page_agreement(pointer: dict[str, Any]) -> None:
     locator = pointer.get("locator")
     document_ref = pointer.get("document_ref")
@@ -123,6 +129,22 @@ def _validate_native_page_agreement(pointer: dict[str, Any]) -> None:
     if type(page) is int and type(document_page) is int and page != document_page:
         raise EvidencePageConflictError(
             f"locator.page={page} conflicts with document_ref.page={document_page}"
+        )
+
+
+def _validate_native_digest_agreement(pointer: dict[str, Any]) -> None:
+    source_id = pointer.get("source_id")
+    if not isinstance(source_id, str) or not _CONTENT_HASH_SOURCE_ID.fullmatch(source_id):
+        return
+    document_ref = pointer.get("document_ref")
+    if not isinstance(document_ref, dict):
+        return
+    document_sha = document_ref.get("sha256")
+    if not isinstance(document_sha, str) or not _SHA256_HEX.fullmatch(document_sha):
+        return
+    if source_id.lower() != document_sha.lower():
+        raise EvidenceDigestConflictError(
+            f"source_id={source_id} conflicts with document_ref.sha256={document_sha}"
         )
 
 
@@ -139,6 +161,7 @@ def project_evidence(
         elif native.get("fact_ref") != fact_ref:
             raise ValueError("fact_ref does not match the enclosing store location")
         _validate_native_page_agreement(native)
+        _validate_native_digest_agreement(native)
         return native
     source_id = pointer.get("source_id", pointer.get("stable_id"))
     if not isinstance(source_id, str) or not source_id.strip():
@@ -196,6 +219,13 @@ def _validate_pointer(
         )
     except EvidencePageConflictError as exc:
         report.fail("evidence-page-conflict", _path(_path(path, "locator"), "page"), str(exc))
+        return
+    except EvidenceDigestConflictError as exc:
+        report.fail(
+            "evidence-digest-conflict",
+            _path(_path(path, "document_ref"), "sha256"),
+            str(exc),
+        )
         return
     except (TypeError, ValueError) as exc:
         report.fail("evidence-projection", path, str(exc))

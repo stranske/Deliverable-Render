@@ -343,6 +343,115 @@ def test_mismatched_singular_metric_fact_ref_is_refused(tmp_path: Path) -> None:
     assert "unknown variable_id" not in message
 
 
+def test_metric_evidence_entity_ref_mismatch_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["evidence"]["entity_ref"] = "fund:other_entity"
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "evidence.entity_ref" in message
+    assert "entity_ref" in message
+
+
+def test_metric_evidence_document_ref_sha256_mismatch_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    first_id = metrics_payload["facts"][0]["variable_id"]
+    metrics_payload["facts"][0]["evidence"]["document_ref"] = {"sha256": "e" * 64}
+    _write_json(metrics_path, metrics_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_id in message
+    assert "evidence.document_ref.sha256" in message
+    assert "evidence.source_id" in message
+
+
+def test_return_evidence_entity_ref_mismatch_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    returns_payload["facts"][0]["evidence"]["entity_ref"] = "fund:other_entity"
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "evidence.entity_ref" in message
+    assert "entity_ref" in message
+
+
+def test_return_evidence_document_ref_sha256_mismatch_is_refused(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    first_ret_id = returns_payload["facts"][0]["variable_id"]
+    wrong_sha = returns_payload["facts"][1]["evidence"]["source_id"]
+    returns_payload["facts"][0]["evidence"]["document_ref"] = {"sha256": wrong_sha}
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+
+    with pytest.raises(StoreValidationError) as exc_info:
+        adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+    message = str(exc_info.value)
+    assert first_ret_id in message
+    assert "evidence.document_ref.sha256" in message
+    assert "evidence.source_id" in message
+
+
+def test_optional_metric_and_return_identity_fields_may_match(tmp_path: Path) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    returns_payload = json.loads(returns_path.read_text(encoding="utf-8"))
+    for fact in returns_payload["facts"]:
+        fact["evidence"]["entity_ref"] = fact["entity_ref"]
+        fact["evidence"]["document_ref"] = {"sha256": fact["evidence"]["source_id"]}
+    _rewrite_returns_and_resign_metrics(returns_path, metrics_path, returns_payload)
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    returns_sha = metrics_payload["facts"][0]["evidence"]["source_id"]
+    for fact in metrics_payload["facts"]:
+        fact["evidence"]["entity_ref"] = fact["entity_ref"]
+        fact["evidence"]["document_ref"] = {"sha256": returns_sha}
+    _write_json(metrics_path, metrics_payload)
+
+    adapt_metric_facts(metrics_path, returns_path, doc_root)
+
+
+def test_render_metrics_identity_mismatch_preserves_prior_output_with_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metrics_path, returns_path, doc_root, _, _ = _build_fixture(tmp_path)
+    output_path = tmp_path / "metrics.html"
+    argv = [
+        "--metrics",
+        str(metrics_path),
+        "--returns",
+        str(returns_path),
+        "--document-root",
+        str(doc_root),
+        "--out",
+        str(output_path),
+    ]
+    assert render_metrics_main(argv) == 0
+    prior_bytes = output_path.read_bytes()
+
+    metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+    metrics_payload["facts"][0]["evidence"]["entity_ref"] = "fund:wrong_entity"
+    _write_json(metrics_path, metrics_payload)
+
+    assert render_metrics_main([*argv, "--force"]) == 2
+    assert "render-metrics:" in capsys.readouterr().err
+    assert output_path.read_bytes() == prior_bytes
+
+
 def test_singular_binding_checks_run_before_plural_fact_refs(tmp_path: Path) -> None:
     # Mismatched singular evidence.fact_ref fails before plural locator.fact_refs resolution.
     metrics_path, returns_path, doc_root, _, _ = _build_fixture(
