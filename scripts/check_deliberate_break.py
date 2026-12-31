@@ -1432,30 +1432,6 @@ def _function_direct_body_contains(source: str | None, function_name: str, paylo
     return False
 
 
-def _is_trivial_assertion_payload(payload: str) -> bool:
-    stripped = payload.strip()
-    return stripped in {"assert True", "assert False"}
-
-
-def _same_function_replacement_in_diff(
-    diff_text: str,
-    src_fn: str,
-    head_ranges: dict[str, tuple[int, int]],
-    removed_payload: str,
-) -> bool:
-    """Return True when a non-trivial assertion was added in ``src_fn`` on HEAD."""
-
-    removed_stripped = removed_payload.strip()
-    for added_line, head_ln in _added_assertion_head_lineno(diff_text):
-        if _function_name_for_lineno(head_ln, head_ranges) != src_fn:
-            continue
-        added_payload = added_line[1:].strip()
-        if added_payload == removed_stripped or _is_trivial_assertion_payload(added_payload):
-            continue
-        return True
-    return False
-
-
 def _test_function_line_ranges(source: str | None) -> dict[str, tuple[int, int]]:
     """Map tracked test functions to inclusive (start, end) line ranges of their direct body."""
 
@@ -1569,7 +1545,6 @@ def _changed_assertions(
         base_source = _git_show_file(merge_base, test_file, cwd)
         head_source = _git_show_file(head, test_file, cwd)
         ranges = _test_function_line_ranges(base_source)
-        head_ranges = _test_function_line_ranges(head_source)
         removed_with_lineno = _removed_assertion_base_lineno(completed.stdout)
         deliberate_fn = deliberate_test_name.split("[", 1)[0] if deliberate_test_name else None
         # Build a mapping from line to list of line numbers (handles duplicates)
@@ -1591,15 +1566,11 @@ def _changed_assertions(
                 # In test function but also in nested def: must be reported
                 if _lineno_in_nested_def(ln, base_source):
                     return False
-            if deliberate_fn and _function_direct_body_contains(
-                head_source, deliberate_fn, line[1:].strip()
-            ):
-                src_fn = _function_name_for_lineno(linenos[0], ranges)
-                if not src_fn or not _same_function_replacement_in_diff(
-                    completed.stdout, src_fn, head_ranges, line[1:].strip()
-                ):
-                    return False
-            return True
+            removed_payload = line[1:].strip()
+            return not (
+                deliberate_fn
+                and _function_direct_body_contains(head_source, deliberate_fn, removed_payload)
+            )
 
         return [line for line in removed if not _can_exempt(line)]
     return removed

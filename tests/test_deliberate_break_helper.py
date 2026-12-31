@@ -283,12 +283,41 @@ def test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test(
 ) -> None:
     """Regression for #294: moving an assertion into the new deliberate-break test must not exempt."""
 
-    head = f"def test_existing():\n" f"    assert True\n\n\n" f"def {_NEW_TEST}():\n" f"    {OLD}\n"
+    head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"
     relocate_diff = (
         f"@@ -2,2 +2,3 @@\n"
         f" def test_existing():\n"
         f"-    {OLD}\n"
         f"+    assert True\n"
+        f"@@ -4,0 +6,3 @@\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {OLD}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head, calls, diff_text=relocate_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+
+
+def test_tamper_check_reports_assertion_relocated_with_dummy_replacement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #294: dummy same-function assertions must not exempt relocation."""
+
+    dummy = "assert 1 == 1"
+    head = f"def test_existing():\n    {dummy}\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"
+    relocate_diff = (
+        f"@@ -2,2 +2,3 @@\n"
+        f" def test_existing():\n"
+        f"-    {OLD}\n"
+        f"+    {dummy}\n"
         f"@@ -4,0 +6,3 @@\n"
         f"+\n"
         f"+def {_NEW_TEST}():\n"
