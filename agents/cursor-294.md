@@ -1,5 +1,11 @@
 <!-- bootstrap for cursor on issue #294 run:52887643981-1 -->
 
+## Closer resolution for PR #295 review threads (2026-12-31)
+
+- **Nested `def` inside compound statements (`PRRT_kwDOUOpIZ87KwMoC`, commit `8e9f653`):** Updated `_function_direct_body_contains` in `scripts/check_deliberate_break.py` to subtract line ranges of nested `ast.FunctionDef`/`ast.AsyncFunctionDef` nodes at every depth via `_nested_def_line_ranges`, while continuing to match direct-body statements inside `if`/`with` blocks. Covered by `test_tamper_check_does_not_treat_nested_if_helper_as_deliberate_test_relocation` in `tests/test_deliberate_break_helper.py`.
+- **Genuine same-function replacement vs. dummy replacement (`PRRT_kwDOUOpIZ87KwMoE`, commit `82fc6ab`):** Updated `_can_exempt` in `scripts/check_deliberate_break.py` to check `_source_function_has_genuine_replacement` using `lineno_map` + `_test_function_line_ranges` and AST comparison of direct-body non-trivial assertions on HEAD vs. base. Constant-only assertions (`assert True`, `assert False`, `assert 1 == 1`, etc.), syntactic self-comparisons (`assert x == x`), and nested-def additions are treated as non-replacements; pure relocations and dummy replacements remain reported while genuine same-function updates (e.g., `status_code == 200` → `== 404` when `== 200` also appears in the new deliberate test) are exempted. Covered by `test_tamper_check_exempts_genuine_same_function_replacement_when_old_line_copied_to_new_test` alongside `test_tamper_check_reports_assertion_relocated_with_dummy_replacement`.
+- **Verification:** `python -m pytest tests/test_deliberate_break_helper.py -m 'not slow' --no-cov` (**36 passed**), `ruff check`, `ruff format --check`, `black --check --line-length 100`, and `mypy scripts/check_deliberate_break.py` all pass. Deliberate breaks confirmed: reverting `scripts/check_deliberate_break.py` to `8113ff9` fails both new regressions (2 failed, 34 passed); reverting to `8e9f653` fails the genuine-replacement regression (1 failed, 35 passed).
+
 ## Task reconciliation (2026-12-31)
 
 Implementation on `cursor/issue-294` (commits `80173be`, `9b58081`): `_can_exempt` rejects relocation tamper; regression tests
