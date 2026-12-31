@@ -373,6 +373,87 @@ def test_tamper_check_reports_long_assertion_relocated_to_new_test(
     assert removed == [f"-    {long_old}"[:240]]
 
 
+def test_tamper_check_does_not_treat_nested_if_helper_as_deliberate_test_relocation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nested defs under if/with are outside the deliberate test's direct body."""
+
+    head_only_nested = (
+        f"\ndef test_existing():\n"
+        f"    assert True\n\n\n"
+        f"def {_NEW_TEST}():\n"
+        f"    if True:\n"
+        f"        def helper():\n"
+        f"            {OLD}\n"
+        f"        assert True\n"
+    )
+    diff_only_nested = (
+        f"@@ -3 +3 @@\n"
+        f"-    {OLD}\n"
+        f"+    assert True\n"
+        f"@@ -4,0 +6,5 @@\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    if True:\n"
+        f"+        def helper():\n"
+        f"+            {OLD}\n"
+        f"+        assert True\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head_only_nested, calls, diff_text=diff_only_nested),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == []
+
+    # Direct-body assertion inside the same `if` block (outside the nested def) still matches.
+    head_with_direct = (
+        f"\ndef test_existing():\n"
+        f"    assert True\n\n\n"
+        f"def {_NEW_TEST}():\n"
+        f"    if True:\n"
+        f"        def helper():\n"
+        f"            assert True\n"
+        f"        {OLD}\n"
+    )
+    diff_with_direct = (
+        f"@@ -3 +3 @@\n"
+        f"-    {OLD}\n"
+        f"+    assert True\n"
+        f"@@ -4,0 +6,5 @@\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    if True:\n"
+        f"+        def helper():\n"
+        f"+            assert True\n"
+        f"+        {OLD}\n"
+    )
+    calls_direct: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head_with_direct, calls_direct, diff_text=diff_with_direct),
+    )
+    removed_direct = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed_direct == [f"-    {OLD}"]
+
+    # Async nested def inside a `with` statement is also excluded from direct-body matching.
+    with_async_source = (
+        f"def {_NEW_TEST}():\n"
+        f"    with context():\n"
+        f"        async def helper():\n"
+        f"            {OLD}\n"
+        f"        assert True\n"
+    )
+    assert not check_deliberate_break._function_direct_body_contains(
+        with_async_source, _NEW_TEST, OLD
+    )
+
+
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -1377,6 +1377,20 @@ def _get_test_function_node(
     return None
 
 
+def _nested_def_line_ranges(node: ast.AST) -> list[tuple[int, int]]:
+    """Return inclusive 1-based (start, end) line ranges for nested function defs under ``node``."""
+
+    ranges: list[tuple[int, int]] = []
+    for sub in ast.walk(node):
+        if sub is node:
+            continue
+        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = min((dec.lineno for dec in sub.decorator_list), default=sub.lineno)
+            end = sub.end_lineno or sub.lineno
+            ranges.append((start, end))
+    return ranges
+
+
 def _function_direct_body_contains(source: str | None, function_name: str, payload: str) -> bool:
     """Return True when ``payload`` appears as a full stripped line in a test function body."""
 
@@ -1387,12 +1401,16 @@ def _function_direct_body_contains(source: str | None, function_name: str, paylo
         return False
     lines = source.splitlines()
     target = payload.strip()
+    nested_ranges = _nested_def_line_ranges(node)
     for child in node.body:
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         start = child.lineno
         end = child.end_lineno or child.lineno
         for index in range(start - 1, end):
+            lineno = index + 1
+            if any(lo <= lineno <= hi for lo, hi in nested_ranges):
+                continue
             if lines[index].strip() == target:
                 return True
     return False
