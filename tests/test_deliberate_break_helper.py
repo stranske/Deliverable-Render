@@ -278,6 +278,328 @@ def test_tamper_check_reports_module_level_assertion_removed_with_new_test(
     assert removed == [f"-{OLD}"]
 
 
+def test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #294: moving an assertion into the new deliberate-break test must not exempt.
+
+    Verified locally (2026-12-31): in ``_can_exempt``, replace the relocation guard with
+    ``return True`` then ``python -m pytest`` this file ``-k relocated`` (expect 3 failures);
+    restore HEAD and re-run (expect pass).
+    """
+
+    head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"
+    relocate_diff = (
+        f"@@ -2,2 +2,3 @@\n"
+        f" def test_existing():\n"
+        f"-    {OLD}\n"
+        f"+    assert True\n"
+        f"@@ -4,0 +6,3 @@\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {OLD}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head, calls, diff_text=relocate_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+
+
+def test_tamper_check_reports_assertion_relocated_with_dummy_replacement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #294: dummy same-function assertions must not exempt relocation.
+
+    Uses the same deliberate-break procedure as
+    ``test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test``.
+    """
+
+    dummy = "assert 1 == 1"
+    head = f"def test_existing():\n    {dummy}\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"
+    relocate_diff = (
+        f"@@ -2,2 +2,3 @@\n"
+        f" def test_existing():\n"
+        f"-    {OLD}\n"
+        f"+    {dummy}\n"
+        f"@@ -4,0 +6,3 @@\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {OLD}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head, calls, diff_text=relocate_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {OLD}"]
+
+
+def test_tamper_check_exempts_genuine_same_function_replacement_when_old_line_copied_to_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Genuine same-function replacement is exempted even when the old line appears in the new test."""
+
+    old_line = "assert response.status_code == 200"
+    new_line = "assert response.status_code == 404"
+    base = f"def test_existing():\n    {old_line}\n"
+    head = f"def test_existing():\n    {new_line}\n\n\ndef {_NEW_TEST}():\n    {old_line}\n"
+    diff_text = (
+        f"@@ -2 +2,5 @@\n"
+        f"-    {old_line}\n"
+        f"+    {new_line}\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {old_line}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=diff_text),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == []
+
+    # Syntactic self-comparison and nested-def replacements are still rejected.
+    self_cmp = "assert response.status_code == response.status_code"
+    head_self_cmp = (
+        f"def test_existing():\n    {self_cmp}\n\n\ndef {_NEW_TEST}():\n    {old_line}\n"
+    )
+    diff_self_cmp = (
+        f"@@ -2 +2,5 @@\n"
+        f"-    {old_line}\n"
+        f"+    {self_cmp}\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {old_line}\n"
+    )
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head_self_cmp, [], diff_text=diff_self_cmp),
+    )
+    assert check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    ) == [f"-    {old_line}"]
+
+    head_nested_repl = (
+        f"def test_existing():\n"
+        f"    def helper():\n"
+        f"        {new_line}\n"
+        f"    assert True\n\n\n"
+        f"def {_NEW_TEST}():\n"
+        f"    {old_line}\n"
+    )
+    diff_nested_repl = (
+        f"@@ -2 +2,7 @@\n"
+        f"-    {old_line}\n"
+        f"+    def helper():\n"
+        f"+        {new_line}\n"
+        f"+    assert True\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {old_line}\n"
+    )
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head_nested_repl, [], diff_text=diff_nested_repl),
+    )
+    assert check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    ) == [f"-    {old_line}"]
+
+
+def test_tamper_check_exempts_comment_only_edit_when_old_line_copied_to_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Comment-only edit keeping the same assertion AST in the source test is not a relocation."""
+
+    old_line = "assert result == expected  # legacy"
+    trimmed_line = "assert result == expected"
+    base = f"def test_existing():\n    {old_line}\n"
+    head = f"def test_existing():\n    {trimmed_line}\n\n\ndef {_NEW_TEST}():\n    {old_line}\n"
+    diff_text = (
+        f"@@ -2 +2,5 @@\n"
+        f"-    {old_line}\n"
+        f"+    {trimmed_line}\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {old_line}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=diff_text),
+    )
+    assert (
+        check_deliberate_break._changed_assertions(
+            "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+        )
+        == []
+    )
+
+
+def test_tamper_check_reports_relocation_above_source_test_without_removed_diff_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Relocation above the source test is caught via AST even when Git emits no `-` line."""
+
+    copied = "assert result == expected  # legacy"
+    kept = "assert result != 2"
+    base = f"def test_source():\n    {copied}\n    {kept}\n"
+    head = (
+        f"def {_NEW_TEST}():\n    {copied}\n\n\ndef test_source():\n    assert True\n    {kept}\n"
+    )
+    # Git LCS diff aligns the copied assertion line, emitting no `-` assertion lines at all.
+    aligned_diff = (
+        f"@@ -0,0 +1 @@\n"
+        f"+def {_NEW_TEST}():\n"
+        f"@@ -2,0 +3,4 @@\n"
+        f"+\n"
+        f"+\n"
+        f"+def test_source():\n"
+        f"+    assert True\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=aligned_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {copied}"]
+
+
+def test_tamper_check_reports_long_assertion_relocated_to_new_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Regression for #294: relocation matching must use the full, untruncated line."""
+
+    long_old = f'assert render() == "{"x" * 300}"'
+    base = f"def test_existing():\n    {long_old}\n"
+    head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    {long_old}\n"
+    relocate_diff = (
+        f"@@ -2 +2,5 @@\n"
+        f"-    {long_old}\n"
+        f"+    assert True\n"
+        f"+\n"
+        f"+\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    {long_old}\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(base, head, calls, diff_text=relocate_diff),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == [f"-    {long_old}"[:240]]
+
+
+def test_tamper_check_does_not_treat_nested_if_helper_as_deliberate_test_relocation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nested defs under if/with are outside the deliberate test's direct body."""
+
+    head_only_nested = (
+        f"\ndef test_existing():\n"
+        f"    assert True\n\n\n"
+        f"def {_NEW_TEST}():\n"
+        f"    if True:\n"
+        f"        def helper():\n"
+        f"            {OLD}\n"
+        f"        assert True\n"
+    )
+    diff_only_nested = (
+        f"@@ -3 +3 @@\n"
+        f"-    {OLD}\n"
+        f"+    assert True\n"
+        f"@@ -4,0 +6,5 @@\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    if True:\n"
+        f"+        def helper():\n"
+        f"+            {OLD}\n"
+        f"+        assert True\n"
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head_only_nested, calls, diff_text=diff_only_nested),
+    )
+    removed = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed == []
+
+    # Direct-body assertion inside the same `if` block (outside the nested def) still matches.
+    head_with_direct = (
+        f"\ndef test_existing():\n"
+        f"    assert True\n\n\n"
+        f"def {_NEW_TEST}():\n"
+        f"    if True:\n"
+        f"        def helper():\n"
+        f"            assert True\n"
+        f"        {OLD}\n"
+    )
+    diff_with_direct = (
+        f"@@ -3 +3 @@\n"
+        f"-    {OLD}\n"
+        f"+    assert True\n"
+        f"@@ -4,0 +6,5 @@\n"
+        f"+def {_NEW_TEST}():\n"
+        f"+    if True:\n"
+        f"+        def helper():\n"
+        f"+            assert True\n"
+        f"+        {OLD}\n"
+    )
+    calls_direct: list[list[str]] = []
+    monkeypatch.setattr(
+        check_deliberate_break,
+        "_git",
+        _fake_tamper_git(_BASE_SOURCE, head_with_direct, calls_direct, diff_text=diff_with_direct),
+    )
+    removed_direct = check_deliberate_break._changed_assertions(
+        "base", "head", _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+    assert removed_direct == [f"-    {OLD}"]
+
+    # Async nested def inside a `with` statement is also excluded from direct-body matching.
+    with_async_source = (
+        f"def {_NEW_TEST}():\n"
+        f"    with context():\n"
+        f"        async def helper():\n"
+        f"            {OLD}\n"
+        f"        assert True\n"
+    )
+    assert not check_deliberate_break._function_direct_body_contains(
+        with_async_source, _NEW_TEST, OLD
+    )
+
+
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

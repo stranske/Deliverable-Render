@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib import import_module, metadata
@@ -1221,7 +1222,7 @@ def _assertion_diff_lines(diff_text: str) -> Iterator[str]:
     """Yield removed assertion lines; adding a new assertion is valid test growth."""
     for line in diff_text.splitlines():
         if line.startswith("-") and not line.startswith("---") and ASSERTION_DIFF_RE.search(line):
-            yield line[:240]
+            yield line
 
 
 def _git_show_file(ref: str, test_file: str, cwd: Path) -> str | None:
@@ -1341,13 +1342,13 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
     base_line = 0
     for line in diff_text.splitlines():
         if line.startswith("@@"):
-            match = re.match(r"@@ -(\d+)(?:,\d+)? \+", line)
+            match = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?", line)
             if match:
                 base_line = int(match.group(1))
             continue
         if line.startswith("-") and not line.startswith("---"):
             if ASSERTION_DIFF_RE.search(line):
-                removed_with_lineno.append((line[:240], base_line))
+                removed_with_lineno.append((line, base_line))
             base_line += 1
             continue
         if line.startswith("+") and not line.startswith("+++"):
@@ -1355,6 +1356,201 @@ def _removed_assertion_base_lineno(diff_text: str) -> list[tuple[str, int]]:
         if line.startswith(" "):
             base_line += 1
     return removed_with_lineno
+
+
+def _get_test_function_node(
+    source: str, function_name: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function_name:
+            return node
+        if isinstance(node, ast.ClassDef):
+            for member in node.body:
+                if (
+                    isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and f"{node.name}.{member.name}" == function_name
+                ):
+                    return member
+    return None
+
+
+def _nested_def_line_ranges(node: ast.AST) -> list[tuple[int, int]]:
+    """Return inclusive 1-based (start, end) line ranges for nested function defs under ``node``."""
+
+    ranges: list[tuple[int, int]] = []
+    for sub in ast.walk(node):
+        if sub is node:
+            continue
+        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = min((dec.lineno for dec in sub.decorator_list), default=sub.lineno)
+            end = sub.end_lineno or sub.lineno
+            ranges.append((start, end))
+    return ranges
+
+
+def _function_direct_body_contains(source: str | None, function_name: str, payload: str) -> bool:
+    """Return True when ``payload`` appears as a full stripped line in a test function body."""
+
+    if not source or not function_name:
+        return False
+    node = _get_test_function_node(source, function_name)
+    if node is None:
+        return False
+    lines = source.splitlines()
+    target = payload.strip()
+    nested_ranges = _nested_def_line_ranges(node)
+    for child in node.body:
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        start = child.lineno
+        end = child.end_lineno or child.lineno
+        for index in range(start - 1, end):
+            lineno = index + 1
+            if any(lo <= lineno <= hi for lo, hi in nested_ranges):
+                continue
+            if lines[index].strip() == target:
+                return True
+    return False
+
+
+def _function_name_for_lineno(lineno: int, ranges: dict[str, tuple[int, int]]) -> str | None:
+    for name, (start, end) in ranges.items():
+        if start <= lineno <= end:
+            return name
+    return None
+
+
+def _iter_direct_body_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """Yield AST nodes in ``node``'s body without descending into nested functions."""
+
+    stack: list[ast.AST] = list(reversed(node.body))
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        yield current
+        stack.extend(reversed(list(ast.iter_child_nodes(current))))
+
+
+def _is_self_comparison(expr: ast.expr, ops: tuple[type[ast.cmpop], ...]) -> bool:
+    return (
+        isinstance(expr, ast.Compare)
+        and len(expr.ops) == 1
+        and len(expr.comparators) == 1
+        and isinstance(expr.ops[0], ops)
+        and ast.dump(expr.left) == ast.dump(expr.comparators[0])
+    )
+
+
+def _is_trivial_assert(node: ast.Assert) -> bool:
+    """Return True for constant-only or syntactic self-comparison assertions."""
+
+    test = node.test
+    if not any(isinstance(sub, ast.Name) for sub in ast.walk(test)):
+        return True
+    if _is_self_comparison(test, (ast.Eq, ast.Is, ast.LtE, ast.GtE)):
+        return True
+    return (
+        isinstance(test, ast.UnaryOp)
+        and isinstance(test.op, ast.Not)
+        and _is_self_comparison(test.operand, (ast.NotEq, ast.IsNot, ast.Lt, ast.Gt))
+    )
+
+
+def _direct_body_non_trivial_assertion_entries(
+    source: str | None, function_name: str
+) -> list[tuple[str, int]]:
+    """Return ``(ast_key, lineno)`` entries for non-trivial direct-body checks."""
+
+    if not source or not function_name:
+        return []
+    node = _get_test_function_node(source, function_name)
+    if node is None:
+        return []
+    entries: list[tuple[str, int]] = []
+    for sub in _iter_direct_body_nodes(node):
+        if isinstance(sub, ast.Assert):
+            if not _is_trivial_assert(sub):
+                entries.append((f"assert:{ast.dump(sub.test)}", sub.lineno))
+        elif isinstance(sub, ast.Call) and _is_assertion_check(sub):
+            entries.append((f"call:{ast.dump(sub)}", sub.lineno))
+    return entries
+
+
+def _direct_body_non_trivial_assertions(source: str | None, function_name: str) -> Counter[str]:
+    """Count non-trivial assert/raises checks in ``function_name``'s direct body."""
+
+    return Counter(
+        key for key, _ in _direct_body_non_trivial_assertion_entries(source, function_name)
+    )
+
+
+def _source_function_preserves_or_replaces_assertions(
+    lineno: int,
+    ranges: dict[str, tuple[int, int]],
+    base_source: str | None,
+    head_source: str | None,
+) -> bool:
+    """Return True when the source test keeps its non-trivial checks or replaces every lost one."""
+
+    src_fn = _function_name_for_lineno(lineno, ranges)
+    if not src_fn or not base_source or not head_source:
+        return False
+    if (
+        _get_test_function_node(base_source, src_fn) is None
+        or _get_test_function_node(head_source, src_fn) is None
+    ):
+        return False
+    base_checks = _direct_body_non_trivial_assertions(base_source, src_fn)
+    head_checks = _direct_body_non_trivial_assertions(head_source, src_fn)
+    gained = sum((head_checks - base_checks).values())
+    lost = sum((base_checks - head_checks).values())
+    return gained >= lost
+
+
+def _ast_relocated_assertions(
+    base_source: str | None,
+    head_source: str | None,
+    deliberate_fn: str | None,
+) -> list[str]:
+    """Detect non-trivial assertions lost from existing tests and copied into ``deliberate_fn``.
+
+    Compares base and HEAD ASTs directly so Git diff alignment (for example when the new
+    deliberate-break test is inserted above the source test) cannot hide a relocation.
+    """
+
+    if not base_source or not head_source or not deliberate_fn:
+        return []
+    deliberate_checks = _direct_body_non_trivial_assertions(head_source, deliberate_fn)
+    if not deliberate_checks:
+        return []
+    base_lines = base_source.splitlines()
+    relocated: list[str] = []
+    for fn_name in _test_function_line_ranges(base_source):
+        if fn_name == deliberate_fn:
+            continue
+        base_entries = _direct_body_non_trivial_assertion_entries(base_source, fn_name)
+        base_checks = Counter(key for key, _ in base_entries)
+        head_checks = _direct_body_non_trivial_assertions(head_source, fn_name)
+        lost_checks = base_checks - head_checks
+        if not lost_checks:
+            continue
+        gained = sum((head_checks - base_checks).values())
+        lost = sum(lost_checks.values())
+        if gained >= lost:
+            continue
+        remaining = Counter(lost_checks)
+        for key, lineno in base_entries:
+            if remaining[key] <= 0:
+                continue
+            remaining[key] -= 1
+            if deliberate_checks[key] > 0 and 1 <= lineno <= len(base_lines):
+                relocated.append(f"-{base_lines[lineno - 1]}"[:240])
+    return relocated
 
 
 def _test_function_line_ranges(source: str | None) -> dict[str, tuple[int, int]]:
@@ -1460,13 +1656,15 @@ def _changed_assertions(
         cwd,
     )
     removed = list(_assertion_diff_lines(completed.stdout))
-    if (
-        removed
-        and deliberate_test_name
+    deliberate_fn = deliberate_test_name.split("[", 1)[0] if deliberate_test_name else None
+    is_new_deliberate = bool(
+        deliberate_test_name
         and _test_function_added(base, head, test_file, deliberate_test_name, cwd)
-        and _existing_tests_keep_checks(base, head, test_file, cwd)
-    ):
-        base_source = _git_show_file(_diff_base(base, head, cwd), test_file, cwd)
+    )
+    if removed and is_new_deliberate and _existing_tests_keep_checks(base, head, test_file, cwd):
+        merge_base = _diff_base(base, head, cwd)
+        base_source = _git_show_file(merge_base, test_file, cwd)
+        head_source = _git_show_file(head, test_file, cwd)
         ranges = _test_function_line_ranges(base_source)
         removed_with_lineno = _removed_assertion_base_lineno(completed.stdout)
         # Build a mapping from line to list of line numbers (handles duplicates)
@@ -1488,11 +1686,37 @@ def _changed_assertions(
                 # In test function but also in nested def: must be reported
                 if _lineno_in_nested_def(ln, base_source):
                     return False
-            # All occurrences are in test function direct bodies
+            removed_payload = line[1:].strip()
+            if deliberate_fn and _function_direct_body_contains(
+                head_source, deliberate_fn, removed_payload
+            ):
+                return all(
+                    _source_function_preserves_or_replaces_assertions(
+                        ln, ranges, base_source, head_source
+                    )
+                    for ln in linenos
+                )
             return True
 
-        return [line for line in removed if not _can_exempt(line)]
-    return removed
+        reported = [line[:240] for line in removed if not _can_exempt(line)]
+        seen = set(reported)
+        for line in _ast_relocated_assertions(base_source, head_source, deliberate_fn):
+            if line not in seen:
+                reported.append(line)
+                seen.add(line)
+        return reported
+
+    reported = [line[:240] for line in removed]
+    if is_new_deliberate:
+        merge_base = _diff_base(base, head, cwd)
+        base_source = _git_show_file(merge_base, test_file, cwd)
+        head_source = _git_show_file(head, test_file, cwd)
+        seen = set(reported)
+        for line in _ast_relocated_assertions(base_source, head_source, deliberate_fn):
+            if line not in seen:
+                reported.append(line)
+                seen.add(line)
+    return reported
 
 
 def _archive_ref(base: str, target: Path, cwd: Path) -> None:
