@@ -427,6 +427,43 @@ def test_operator_instructions_present() -> None:
     assert "Local-file link check target." in html
 
 
+def test_probe_package_export_survives_repeated_calls() -> None:
+    script = """
+import deliverable_render.probe as probe
+
+first = probe.build_probe()
+second = probe.build_probe()
+assert first == second
+assert callable(probe.build_probe)
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_probe_submodule_function_survives_repeated_calls() -> None:
+    script = """
+from deliverable_render.probe.build_probe import build_probe
+
+first = build_probe()
+second = build_probe()
+assert first == second
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     out = tmp_path / "probe.html"
     module = ["-m", "deliverable_render.probe.build_probe"]
@@ -455,6 +492,9 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     assert proc_no_pyodide.returncode == 0, proc_no_pyodide.stderr
     assert no_pyodide.read_text(encoding="utf-8") == build_probe(include_pyodide_stage=False)
 
+    sentinel = "<!-- refuse-overwrite-sentinel -->\n"
+    out.write_text(sentinel, encoding="utf-8")
+
     proc_overwrite = subprocess.run(
         [sys.executable, *module, "--out", str(out)],
         capture_output=True,
@@ -464,7 +504,7 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     )
     assert proc_overwrite.returncode == 2
     assert "already exists" in proc_overwrite.stderr
-    assert out.read_text(encoding="utf-8") == build_probe()
+    assert out.read_text(encoding="utf-8") == sentinel
 
     proc_force = subprocess.run(
         [sys.executable, *module, "--force", "--out", str(out)],
