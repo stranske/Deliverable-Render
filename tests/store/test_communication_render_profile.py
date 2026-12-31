@@ -21,6 +21,7 @@ from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.pptx.manifest import DeckBuildError, DeckManifest, build_deck
 from deliverable_render.store.communication import (
     CommunicationRenderError,
+    _extract_monetary_figures,
     adapt_memo,
     adapt_profile,
     adapt_store,
@@ -1984,6 +1985,240 @@ def test_docx_memo_detects_stale_or_unpinned_overlay(
             assert "$63B" in strict_err
             assert "strict mode rejects" in strict_err
             assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+
+def _memo_fixture_copy(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    shutil.copy(MEMO, path)
+    return path
+
+
+def _store_fixture_copy(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    shutil.copy(STORE, path)
+    return path
+
+
+def _overlay_pinned_to_store(overlay_path: Path, store_path: Path) -> None:
+    data = json.loads(overlay_path.read_text(encoding="utf-8"))
+    data["store_sha256"] = hashlib.sha256(store_path.read_bytes()).hexdigest()
+    overlay_path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_docx_memo_monetary_sign_preservation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store_path = _store_fixture_copy(tmp_path, "communication_render.json")
+    overlay_path = _memo_fixture_copy(tmp_path, "communication_memo.json")
+    _overlay_pinned_to_store(overlay_path, store_path)
+    original_sha = hashlib.sha256(store_path.read_bytes()).hexdigest()
+    assert original_sha == hashlib.sha256(STORE.read_bytes()).hexdigest()
+
+    negative_store = tmp_path / "negative_store.json"
+    negative_data = json.loads(store_path.read_text(encoding="utf-8"))
+    entry = negative_data["entries"][0]
+    entry["thesis"] = "Assets of -$36B"
+    entry["mentions"][0]["text"] = "Capital of -$36B"
+    entry["mentions"][0]["src"]["quote"] = "Assets of -$36B"
+    negative_store.write_text(json.dumps(negative_data), encoding="utf-8")
+
+    opposite_sign_overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
+    opposite_sign_overlay["changes"][0]["current_text"] = "Assets of -$36B"
+    opposite_path = tmp_path / "opposite_sign_overlay.json"
+    opposite_path.write_text(json.dumps(opposite_sign_overlay), encoding="utf-8")
+
+    matching_negative_overlay = json.loads(opposite_path.read_text(encoding="utf-8"))
+    matching_negative_overlay["changes"][0]["current_text"] = "Assets of $-36B"
+    matching_negative_overlay["store_sha256"] = hashlib.sha256(
+        negative_store.read_bytes()
+    ).hexdigest()
+    matching_path = tmp_path / "matching_negative_overlay.json"
+    matching_path.write_text(json.dumps(matching_negative_overlay), encoding="utf-8")
+
+    ok_out = tmp_path / "negative_agrees.docx"
+    assert docx_main(_docx_comm_args(negative_store, matching_path, ok_out, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $-36B" in " ".join(p.text for p in Document(ok_out).paragraphs)
+
+    warn_out = tmp_path / "opposite_sign_warn.docx"
+    assert docx_main(_docx_comm_args(store_path, opposite_path, warn_out)) == 0
+    warn_err = capsys.readouterr().err
+    assert "changes[0] ('Capital')" in warn_err
+    assert "-$36B" in warn_err
+    assert "$36B" in warn_err
+    assert warn_out.is_file()
+    assert "Assets of -$36B" in " ".join(p.text for p in Document(warn_out).paragraphs)
+
+    for existing_output in (False, True):
+        strict_out = tmp_path / f"opposite_strict_{existing_output}.docx"
+        preserved = b"previous reviewed memo bytes"
+        if existing_output:
+            strict_out.write_bytes(preserved)
+        assert (
+            docx_main(_docx_comm_args(store_path, opposite_path, strict_out, "--strict", "--force"))
+            == 2
+        )
+        strict_err = capsys.readouterr().err
+        assert "strict mode rejects" in strict_err
+        assert "-$36B" in strict_err
+        assert "$36B" in strict_err
+        assert strict_out.read_bytes() == preserved if existing_output else not strict_out.exists()
+
+    negative_overlay_positive_store = json.loads(overlay_path.read_text(encoding="utf-8"))
+    negative_overlay_positive_store["changes"][0]["current_text"] = "Assets of -$36B"
+    neg_overlay_path = tmp_path / "negative_overlay.json"
+    neg_overlay_path.write_text(json.dumps(negative_overlay_positive_store), encoding="utf-8")
+    neg_warn_out = tmp_path / "negative_overlay_warn.docx"
+    assert docx_main(_docx_comm_args(store_path, neg_overlay_path, neg_warn_out)) == 0
+    neg_warn_err = capsys.readouterr().err
+    assert "-$36B" in neg_warn_err
+    assert "$36B" in neg_warn_err
+
+    signed_spellings = [
+        "Assets of -$36B",
+        "Assets of \u2212$36B",
+        "Assets of $-36B",
+    ]
+    for spelling in signed_spellings:
+        overlay_data = json.loads(overlay_path.read_text(encoding="utf-8"))
+        overlay_data["changes"][0]["current_text"] = spelling
+        spelling_path = tmp_path / "spelling_overlay.json"
+        spelling_path.write_text(json.dumps(overlay_data), encoding="utf-8")
+        for existing_output in (False, True):
+            out = tmp_path / f"spelling_strict_{hash(spelling)}_{existing_output}.docx"
+            preserved = b"kept memo"
+            if existing_output:
+                out.write_bytes(preserved)
+            assert (
+                docx_main(_docx_comm_args(store_path, spelling_path, out, "--strict", "--force"))
+                == 2
+            )
+            err = capsys.readouterr().err
+            assert "-$36B" in err or "$36B" in err
+            assert "diverge" in err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    usd_store = tmp_path / "usd_store.json"
+    usd_data = json.loads(store_path.read_text(encoding="utf-8"))
+    usd_data["entries"][0]["thesis"] = "Assets of USD 36B"
+    usd_data["entries"][0]["mentions"][0]["text"] = "Capital of USD 36B"
+    usd_data["entries"][0]["mentions"][0]["src"]["quote"] = "Assets of USD 36B"
+    usd_store.write_text(json.dumps(usd_data), encoding="utf-8")
+
+    usd_overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
+    usd_overlay["store_sha256"] = hashlib.sha256(usd_store.read_bytes()).hexdigest()
+    usd_overlay["changes"][0]["current_text"] = "Assets of USD -36B"
+    usd_overlay_path = tmp_path / "usd_negative_overlay.json"
+    usd_overlay_path.write_text(json.dumps(usd_overlay), encoding="utf-8")
+    usd_strict = tmp_path / "usd_strict.docx"
+    assert docx_main(_docx_comm_args(usd_store, usd_overlay_path, usd_strict, "--strict")) == 2
+    usd_err = capsys.readouterr().err
+    assert "USD -36B" in usd_err
+    assert "USD 36B" in usd_err
+
+    usd_negative_store = tmp_path / "usd_negative_store.json"
+    usd_negative_data = json.loads(usd_store.read_text(encoding="utf-8"))
+    usd_negative_data["entries"][0]["thesis"] = "Assets of USD -36B"
+    usd_negative_data["entries"][0]["mentions"][0]["text"] = "Capital of USD -36B"
+    usd_negative_data["entries"][0]["mentions"][0]["src"]["quote"] = "Assets of USD -36B"
+    usd_negative_store.write_text(json.dumps(usd_negative_data), encoding="utf-8")
+
+    usd_agree = json.loads(usd_overlay_path.read_text(encoding="utf-8"))
+    usd_agree["store_sha256"] = hashlib.sha256(usd_negative_store.read_bytes()).hexdigest()
+    usd_agree["changes"][0]["current_text"] = "Assets of USD \u221236B"
+    usd_agree_path = tmp_path / "usd_agree_overlay.json"
+    usd_agree_path.write_text(json.dumps(usd_agree), encoding="utf-8")
+    usd_ok = tmp_path / "usd_ok.docx"
+    assert docx_main(_docx_comm_args(usd_negative_store, usd_agree_path, usd_ok, "--strict")) == 0
+    assert capsys.readouterr().err == ""
+
+    range_store = json.loads(store_path.read_text(encoding="utf-8"))
+    range_store["entries"][0]["mentions"][0]["text"] = "Capital range $30B-$36B"
+    range_store["entries"][0]["mentions"][0]["src"]["quote"] = "Capital range $30B-$36B"
+    range_store_path = tmp_path / "range_store.json"
+    range_store_path.write_text(json.dumps(range_store), encoding="utf-8")
+
+    range_overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
+    range_overlay["store_sha256"] = hashlib.sha256(range_store_path.read_bytes()).hexdigest()
+    range_overlay["changes"][0]["current_text"] = "Assets grew from $30B-$36B"
+    range_overlay_path = tmp_path / "range_overlay.json"
+    range_overlay_path.write_text(json.dumps(range_overlay), encoding="utf-8")
+    range_ok = tmp_path / "range_ok.docx"
+    assert (
+        docx_main(_docx_comm_args(range_store_path, range_overlay_path, range_ok, "--strict")) == 0
+    )
+    assert capsys.readouterr().err == ""
+
+    continuity_overlay = json.loads(overlay_path.read_text(encoding="utf-8"))
+    continuity_overlay["changes"] = []
+    continuity_overlay["continuity"][0] = {
+        "canonical_section": "Capital",
+        "prior_text": "year-over-year $36B",
+        "current_text": "year-over-year $36B",
+    }
+    continuity_path = tmp_path / "continuity_sign_overlay.json"
+    continuity_path.write_text(json.dumps(continuity_overlay), encoding="utf-8")
+    continuity_ok = tmp_path / "continuity_sign_ok.docx"
+    assert (
+        docx_main(
+            _docx_comm_args(
+                store_path, continuity_path, continuity_ok, "--kind", "continuity", "--strict"
+            )
+        )
+        == 0
+    )
+    assert capsys.readouterr().err == ""
+
+    continuity_opposite = json.loads(continuity_path.read_text(encoding="utf-8"))
+    continuity_opposite["continuity"][0]["current_text"] = "Assets of -$36B"
+    continuity_opposite_path = tmp_path / "continuity_opposite_overlay.json"
+    continuity_opposite_path.write_text(json.dumps(continuity_opposite), encoding="utf-8")
+    continuity_warn = tmp_path / "continuity_opposite_warn.docx"
+    assert (
+        docx_main(
+            _docx_comm_args(
+                store_path,
+                continuity_opposite_path,
+                continuity_warn,
+                "--kind",
+                "continuity",
+            )
+        )
+        == 0
+    )
+    continuity_warn_err = capsys.readouterr().err
+    assert "continuity[0] ('Capital')" in continuity_warn_err
+    assert "-$36B" in continuity_warn_err
+    assert "$36B" in continuity_warn_err
+
+    continuity_strict = tmp_path / "continuity_opposite_strict.docx"
+    continuity_strict.write_bytes(b"prior continuity")
+    assert (
+        docx_main(
+            _docx_comm_args(
+                store_path,
+                continuity_opposite_path,
+                continuity_strict,
+                "--kind",
+                "continuity",
+                "--strict",
+                "--force",
+            )
+        )
+        == 2
+    )
+    assert "strict mode rejects" in capsys.readouterr().err
+    assert continuity_strict.read_bytes() == b"prior continuity"
+
+    assert _extract_monetary_figures("Assets of USD -36B") == {"USD -36B"}
+    assert _extract_monetary_figures("$30B-$36B") == {"$30B", "$36B"}
+    assert _extract_monetary_figures("year-over-year $36B") == {"$36B"}
+    assert _extract_monetary_figures("Assets of -$36B") == {"-$36B"}
+    assert _extract_monetary_figures("Assets of \u2212$36B") == {"-$36B"}
+    assert _extract_monetary_figures("Assets of $-36B") == {"-$36B"}
+    assert _extract_monetary_figures("Assets - $36B") == {"$36B"}
+    assert _extract_monetary_figures("$30B - $36B") == {"$30B", "$36B"}
+    assert _extract_monetary_figures("- $36B") == {"$36B"}
 
 
 def test_docx_memo_continuity_and_source_provenance_handled_uniformly(
