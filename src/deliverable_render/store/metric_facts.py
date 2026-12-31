@@ -32,6 +32,8 @@ METRIC_CANONICAL_UNITS: dict[str, str] = {
     "sim.annual_volatility": "ratio_per_year",
     "sim.max_drawdown": "ratio",
 }
+_SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
+
 METRIC_SIGN_RULES: dict[str, str] = {
     "perf.annual_return": "any",
     "perf.annual_volatility": "non_negative",
@@ -87,6 +89,35 @@ def _nonempty_str(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise StoreValidationError(f"{field} must be a nonempty string")
     return value
+
+
+def _validate_optional_evidence_identity(
+    evidence: dict[str, Any],
+    *,
+    fact_entity_ref: str,
+    source_id: str,
+    variable_id: str,
+    prefix: str,
+) -> None:
+    if "entity_ref" in evidence:
+        evidence_entity = _nonempty_str(evidence.get("entity_ref"), f"{prefix}.evidence.entity_ref")
+        if evidence_entity != fact_entity_ref:
+            raise StoreValidationError(
+                f"{prefix} ({variable_id}): evidence.entity_ref {evidence_entity!r} "
+                f"does not match entity_ref {fact_entity_ref!r}"
+            )
+    document_ref = evidence.get("document_ref")
+    if isinstance(document_ref, dict) and "sha256" in document_ref:
+        document_sha = document_ref.get("sha256")
+        if (
+            isinstance(document_sha, str)
+            and _SHA256_HEX.fullmatch(document_sha)
+            and document_sha.lower() != source_id.lower()
+        ):
+            raise StoreValidationError(
+                f"{prefix} ({variable_id}): evidence.document_ref.sha256 "
+                f"{document_sha!r} does not match evidence.source_id {source_id!r}"
+            )
 
 
 def _positive_int(value: Any, field: str) -> int:
@@ -308,6 +339,13 @@ def adapt_metric_facts(
                 f"{prefix} ({variable_id}): evidence.source_id {metric_source_id!r} does not "
                 f"match document_id {document_id!r} (returns file digest {expected_source_id!r})"
             )
+        _validate_optional_evidence_identity(
+            evidence,
+            fact_entity_ref=entity_ref,
+            source_id=metric_source_id,
+            variable_id=variable_id,
+            prefix=prefix,
+        )
         if "provenance" in fact:
             metric_prov_map = _mapping(fact.get("provenance"), f"{prefix}.provenance")
             if "document" in metric_prov_map:
@@ -362,6 +400,16 @@ def adapt_metric_facts(
                 )
             source_id = _nonempty_str(
                 input_evidence.get("source_id"), f"returns[{ref_id}].evidence.source_id"
+            )
+            input_entity_ref = _nonempty_str(
+                input_fact.get("entity_ref"), f"returns[{ref_id}].entity_ref"
+            )
+            _validate_optional_evidence_identity(
+                input_evidence,
+                fact_entity_ref=input_entity_ref,
+                source_id=source_id,
+                variable_id=ref_id,
+                prefix=f"returns[{ref_id}]",
             )
             input_document_id = _nonempty_str(
                 input_fact.get("document_id"), f"returns[{ref_id}].document_id"

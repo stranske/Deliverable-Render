@@ -32,6 +32,14 @@ indexes, including page 0. Compact legacy pointers remain one-based. Native
 `locator.page`, naming both values. The shared projection also rejects it before
 HTML, PPTX, or DOCX publication, including replacement with `--force`; no page
 is guessed or repaired. Native pointers without `document_ref` remain supported.
+When a native pointer carries a content-addressed `source_id` (64-character
+hexadecimal SHA-256) and a `document_ref.sha256` field, both digests must agree.
+A mismatch fails with `evidence-digest-conflict` at the pointer's
+`document_ref/sha256`, naming `source_id` and `document_ref.sha256`. Legacy
+identifiers such as `doc-1` are not compared to `document_ref.sha256`. The shared
+projection and `communication._evidence` reject digest conflicts before HTML,
+PPTX, or DOCX publication, including replacement with `--force`; no digest is
+chosen from the conflicting fields.
 The `communication._evidence` adapter converts native `locator.page` to the one-based
 `EvidencePointer.page` exactly once for HTML and PPTX rendering. Validation and
 projection preserve native pages and provenance without mutating the input.
@@ -108,3 +116,11 @@ from matching store records, `render-docx-memo` prints a clear warning to
 `stderr` by default so paraphrased reviewed prose still renders; `--strict`
 rejects unpinned or divergent overlays with exit code `2` and leaves any
 existing `--out` file unchanged.
+
+`render-metrics` (`adapt_metric_facts`) applies the same optional identity rules
+to embedded evidence on metric facts and on cited input returns. When present,
+`evidence.entity_ref` must match the enclosing fact's `entity_ref`, and
+`evidence.document_ref.sha256` must match `evidence.source_id` for 64-character
+hex digests. Diagnostics name the variable (or cited return) and both conflicting
+fields. A mismatch makes `render-metrics` exit `2` before writing `--out`, leaving
+any previous output unchanged even when `--force` is supplied.

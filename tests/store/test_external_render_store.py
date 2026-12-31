@@ -199,6 +199,78 @@ def test_versioned_store_validates_with_upstream_fact_ref(tmp_path: Path) -> Non
     assert report.valid
 
 
+def _document_ref(sha256: str, *, page: int) -> dict[str, Any]:
+    return {
+        "sha256": sha256,
+        "doc_key": "manager:test/manager_letter/2026-10-01",
+        "doc_type": "manager_letter",
+        "page": page,
+        "text_basis": "native",
+    }
+
+
+def test_versioned_store_accepts_matching_document_ref_sha256(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    mentions = bundle.store_data["entries"][0]["mentions"]
+    mentions[0]["src"]["document_ref"] = _document_ref(bundle.sha_a, page=0)
+    mentions[2]["src"]["document_ref"] = _document_ref(bundle.sha_b, page=2)
+    bundle.store_path.write_text(json.dumps(bundle.store_data, indent=2), encoding="utf-8")
+
+    report = validate_store(bundle.store_path)
+    assert report.valid, report.issues
+
+    exit_code = html_main(
+        [
+            "--store",
+            str(bundle.store_path),
+            "--document-paths",
+            str(bundle.paths_path),
+            "--document-root",
+            str(tmp_path),
+            "--out",
+            str(tmp_path / "hub.html"),
+        ]
+    )
+    assert exit_code == 0
+
+
+def test_versioned_store_rejects_conflicting_document_ref_sha256(tmp_path: Path) -> None:
+    bundle = _write_external_store(tmp_path)
+    mention = bundle.store_data["entries"][0]["mentions"][0]
+    other_sha = bundle.sha_b
+    mention["src"]["document_ref"] = _document_ref(other_sha, page=0)
+    bundle.store_path.write_text(json.dumps(bundle.store_data, indent=2), encoding="utf-8")
+    original_bytes = bundle.store_path.read_bytes()
+
+    report = validate_store(bundle.store_path)
+    assert not report.valid
+    assert len(report.issues) == 1
+    issue = report.issues[0]
+    assert issue.code == "evidence-digest-conflict"
+    assert issue.path == "/entries/0/mentions/0/src/document_ref/sha256"
+    assert bundle.sha_a in issue.message
+    assert other_sha in issue.message
+
+    output_path = tmp_path / "blocked.html"
+    output_path.write_bytes(b"prior output must remain")
+    exit_code = html_main(
+        [
+            "--store",
+            str(bundle.store_path),
+            "--document-paths",
+            str(bundle.paths_path),
+            "--document-root",
+            str(tmp_path),
+            "--out",
+            str(output_path),
+            "--force",
+        ]
+    )
+    assert exit_code == 2
+    assert output_path.read_bytes() == b"prior output must remain"
+    assert bundle.store_path.read_bytes() == original_bytes
+
+
 def test_versioned_store_renders_both_source_page_links(tmp_path: Path) -> None:
     bundle = _write_external_store(tmp_path)
     output_path = tmp_path / "hub.html"

@@ -1,5 +1,6 @@
 """The packaged contract and projected pointers agree with the fleet schema."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -16,6 +17,7 @@ from deliverable_render.cli.render_pptx import main as pptx_main
 from deliverable_render.store.communication import CommunicationRenderError, adapt_store
 from deliverable_render.store.schema import evidence_schema
 from deliverable_render.store.validate import (
+    EvidenceDigestConflictError,
     EvidencePageConflictError,
     project_evidence,
     validate_store,
@@ -318,6 +320,114 @@ def test_native_page_type_errors_are_not_conflicts(tmp_path, page, document_page
     )
     assert pointer == original
     assert path.read_bytes() == original_bytes
+
+
+_CONTENT_SHA = hashlib.sha256(b"native-digest-projection-fixture").hexdigest()
+
+
+def _document_ref_block(sha256: str, *, page: int = 0) -> dict[str, object]:
+    return {
+        "sha256": sha256,
+        "doc_key": "manager:test/manager_letter/2026-10-01",
+        "doc_type": "manager_letter",
+        "page": page,
+        "text_basis": "native",
+    }
+
+
+def _native_digest_store(
+    location: str, *, document_sha: str | None
+) -> tuple[dict[str, object], str]:
+    data = json.loads((FIXTURES / "communication_render.json").read_text())
+    parent = (
+        data["entries"][0]["mentions"][0] if location == "mentions" else data["entries"][0]["pub"]
+    )
+    fact_ref = "entries/entry-1/mentions/0" if location == "mentions" else "entries/entry-1/pub"
+    pointer: dict[str, object] = {
+        "schema_version": "evidence-object/v1",
+        "evidence_id": "ev-native-digest",
+        "fact_ref": fact_ref,
+        "source_id": _CONTENT_SHA,
+        "method": "parser",
+        "excerpt": "Assets of $36B",
+        "locator": {"page": 0},
+    }
+    if document_sha is not None:
+        pointer["document_ref"] = _document_ref_block(document_sha)
+    parent["src"] = pointer
+    data["documents"] = [
+        {"stable_id": _CONTENT_SHA, "name": "synthetic.pdf"},
+        {"name": "doc-1", "date": "2025-01-01"},
+    ]
+    return data, fact_ref
+
+
+@pytest.mark.parametrize("document_sha", [None, _CONTENT_SHA], ids=["omitted", "matching"])
+@pytest.mark.parametrize("location", ["mentions", "pub"])
+def test_native_document_ref_sha256_validates_without_mutating(
+    tmp_path: Path, document_sha: str | None, location: str
+) -> None:
+    data, fact_ref = _native_digest_store(location, document_sha=document_sha)
+    original = deepcopy(data)
+    path = tmp_path / "native-digest.json"
+    path.write_text(json.dumps(data))
+    original_bytes = path.read_bytes()
+
+    parent = (
+        data["entries"][0]["mentions"][0] if location == "mentions" else data["entries"][0]["pub"]
+    )
+    report = validate_store(path)
+    assert report.valid, report.issues
+    assert project_evidence(parent["src"], fact_ref=fact_ref) == parent["src"]
+    assert data == original
+    assert path.read_bytes() == original_bytes
+
+
+@pytest.mark.parametrize("location", ["mentions", "pub"])
+def test_native_document_ref_sha256_mismatch_is_rejected(tmp_path: Path, location: str) -> None:
+    other_sha = "f" * 64
+    data, fact_ref = _native_digest_store(location, document_sha=other_sha)
+    path = tmp_path / "conflicting-digest.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    original_bytes = path.read_bytes()
+    pointer_path = "/entries/0/mentions/0/src" if location == "mentions" else "/entries/0/pub/src"
+
+    report = validate_store(path)
+    assert not report.valid
+    digest_issues = [
+        (issue.code, issue.path)
+        for issue in report.issues
+        if issue.code == "evidence-digest-conflict"
+    ]
+    assert digest_issues == [("evidence-digest-conflict", f"{pointer_path}/document_ref/sha256")]
+    message = f"source_id={_CONTENT_SHA} conflicts with document_ref.sha256={other_sha}"
+    assert report.issues[0].message == message
+    pointer = (
+        data["entries"][0]["mentions"][0]["src"]
+        if location == "mentions"
+        else data["entries"][0]["pub"]["src"]
+    )
+    with pytest.raises(EvidenceDigestConflictError) as caught:
+        project_evidence(pointer, fact_ref=fact_ref)
+    assert str(caught.value) == message
+    assert path.read_bytes() == original_bytes
+
+
+def test_legacy_source_id_ignores_document_ref_sha256(tmp_path: Path) -> None:
+    data = json.loads((FIXTURES / "communication_render.json").read_text())
+    parent = data["entries"][0]["mentions"][0]
+    fact_ref = "entries/entry-1/mentions/0"
+    pointer = project_evidence(parent["src"], fact_ref=fact_ref)
+    pointer["document_ref"] = _document_ref_block("b" * 64, page=pointer["locator"]["page"])
+    parent["src"] = pointer
+    path = tmp_path / "legacy-doc.json"
+    path.write_text(json.dumps(data))
+
+    assert project_evidence(pointer, fact_ref=fact_ref) == pointer
+    report = validate_store(path)
+    assert report.valid, [
+        issue for issue in report.issues if issue.code == "evidence-digest-conflict"
+    ]
 
 
 @pytest.mark.parametrize("locator", ["bad", 1, [{"page": 0}], True, None])
