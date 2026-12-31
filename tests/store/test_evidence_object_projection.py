@@ -182,7 +182,18 @@ def test_packaged_console_entry_rejects_orphan(tmp_path):
 
 @pytest.mark.parametrize(
     "page,document_page",
-    [(0, None), (2, None), (0, 0), (2, 2), (0, 9), (9, 0), (2, 9.0), (2.0, 9)],
+    [
+        (0, None),
+        (2, None),
+        (0, 0),
+        (2, 2),
+        (0, 0.0),
+        (2, 2.0),
+        (0, 9),
+        (9, 0),
+        (2, 9.0),
+        (2.0, 9),
+    ],
 )
 @pytest.mark.parametrize("excerpt", ["Assets of $36B", "", None], ids=["quoted", "empty", "null"])
 @pytest.mark.parametrize("location", ["mentions", "pub"])

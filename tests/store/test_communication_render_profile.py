@@ -1768,7 +1768,17 @@ def _native_pages_store(page, document_page, pointer_path):
 
 @pytest.mark.parametrize(
     "page,document_page",
-    [(0, None), (2, None), (0, 0), (2, 2), (0, 9), (9, 0), (2, 9.0)],
+    [
+        (0, None),
+        (2, None),
+        (0, 0),
+        (2, 2),
+        (0, 0.0),
+        (2, 2.0),
+        (0, 9),
+        (9, 0),
+        (2, 9.0),
+    ],
 )
 @pytest.mark.parametrize("pointer_path", [("mentions", 0, "src"), ("pub", "src")])
 def test_native_pages_render_once_at_adapter_boundary(

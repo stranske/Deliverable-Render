@@ -27,10 +27,9 @@ may explicitly be null). The validator deterministically derives an
 `locator.page`, and validates the result against a packaged copy of the shared
 schema. A native `evidence-object/v1` (identified by `schema_version`) can be
 supplied directly; its `locator.page` and `document_ref.page` use zero-based
-indexes, including page 0. Compact legacy pointers remain one-based. Native
-`locator.page` and optional `document_ref.page` must agree when both normalize to
-the same nonnegative integral page, including whole-valued JSON decimals such as
-`9.0`. A contradiction fails with `evidence-page-conflict` at the pointer's
+indexes, including page 0. Compact legacy pointers remain one-based. Native `locator.page` must be a nonnegative integer. Optional `document_ref.page` may
+also use a whole-valued JSON decimal such as `9.0`. When supplied, its numeric
+value must equal `locator.page`. A contradiction fails with `evidence-page-conflict` at the pointer's
 `locator.page`, naming both values. The shared projection also rejects it before
 HTML, PPTX, or DOCX publication, including replacement with `--force`; no page
 is guessed or repaired. Native pointers without `document_ref` remain supported.
