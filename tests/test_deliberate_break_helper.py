@@ -281,7 +281,12 @@ def test_tamper_check_reports_module_level_assertion_removed_with_new_test(
 def test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Regression for #294: moving an assertion into the new deliberate-break test must not exempt."""
+    """Regression for #294: moving an assertion into the new deliberate-break test must not exempt.
+
+    Verified locally (2026-12-31): in ``_can_exempt``, replace the relocation guard with
+    ``return True`` then ``python -m pytest`` this file ``-k relocated`` (expect 2 failures);
+    restore HEAD and re-run (expect pass).
+    """
 
     head = f"def test_existing():\n    assert True\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"
     relocate_diff = (
@@ -309,7 +314,11 @@ def test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test(
 def test_tamper_check_reports_assertion_relocated_with_dummy_replacement(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Regression for #294: dummy same-function assertions must not exempt relocation."""
+    """Regression for #294: dummy same-function assertions must not exempt relocation.
+
+    Uses the same deliberate-break procedure as
+    ``test_tamper_check_reports_assertion_relocated_to_new_deliberate_break_test``.
+    """
 
     dummy = "assert 1 == 1"
     head = f"def test_existing():\n    {dummy}\n\n\ndef {_NEW_TEST}():\n    {OLD}\n"
