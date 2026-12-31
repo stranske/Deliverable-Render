@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib import import_module, metadata
@@ -1416,6 +1417,86 @@ def _function_direct_body_contains(source: str | None, function_name: str, paylo
     return False
 
 
+def _function_name_for_lineno(lineno: int, ranges: dict[str, tuple[int, int]]) -> str | None:
+    for name, (start, end) in ranges.items():
+        if start <= lineno <= end:
+            return name
+    return None
+
+
+def _iter_direct_body_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """Yield AST nodes in ``node``'s body without descending into nested functions."""
+
+    stack: list[ast.AST] = list(reversed(node.body))
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        yield current
+        stack.extend(reversed(list(ast.iter_child_nodes(current))))
+
+
+def _is_self_comparison(expr: ast.expr, ops: tuple[type[ast.cmpop], ...]) -> bool:
+    return (
+        isinstance(expr, ast.Compare)
+        and len(expr.ops) == 1
+        and len(expr.comparators) == 1
+        and isinstance(expr.ops[0], ops)
+        and ast.dump(expr.left) == ast.dump(expr.comparators[0])
+    )
+
+
+def _is_trivial_assert(node: ast.Assert) -> bool:
+    """Return True for constant-only or syntactic self-comparison assertions."""
+
+    test = node.test
+    if not any(isinstance(sub, ast.Name) for sub in ast.walk(test)):
+        return True
+    if _is_self_comparison(test, (ast.Eq, ast.Is, ast.LtE, ast.GtE)):
+        return True
+    return (
+        isinstance(test, ast.UnaryOp)
+        and isinstance(test.op, ast.Not)
+        and _is_self_comparison(test.operand, (ast.NotEq, ast.IsNot, ast.Lt, ast.Gt))
+    )
+
+
+def _direct_body_non_trivial_assertions(source: str | None, function_name: str) -> Counter[str]:
+    """Count non-trivial assert/raises checks in ``function_name``'s direct body."""
+
+    if not source or not function_name:
+        return Counter()
+    node = _get_test_function_node(source, function_name)
+    if node is None:
+        return Counter()
+    counts: Counter[str] = Counter()
+    for sub in _iter_direct_body_nodes(node):
+        if isinstance(sub, ast.Assert):
+            if not _is_trivial_assert(sub):
+                counts[f"assert:{ast.dump(sub.test)}"] += 1
+        elif isinstance(sub, ast.Call) and _is_assertion_check(sub):
+            counts[f"call:{ast.dump(sub)}"] += 1
+    return counts
+
+
+def _source_function_has_genuine_replacement(
+    lineno: int,
+    ranges: dict[str, tuple[int, int]],
+    base_source: str | None,
+    head_source: str | None,
+) -> bool:
+    """Return True when the source test function gained non-trivial direct-body checks on HEAD."""
+
+    src_fn = _function_name_for_lineno(lineno, ranges)
+    if not src_fn:
+        return False
+    base_checks = _direct_body_non_trivial_assertions(base_source, src_fn)
+    head_checks = _direct_body_non_trivial_assertions(head_source, src_fn)
+    gained = sum((head_checks - base_checks).values())
+    lost = sum((base_checks - head_checks).values())
+    return gained > 0 and gained >= lost
+
+
 def _test_function_line_ranges(source: str | None) -> dict[str, tuple[int, int]]:
     """Map tracked test functions to inclusive (start, end) line ranges of their direct body."""
 
@@ -1551,10 +1632,14 @@ def _changed_assertions(
                 if _lineno_in_nested_def(ln, base_source):
                     return False
             removed_payload = line[1:].strip()
-            return not (
-                deliberate_fn
-                and _function_direct_body_contains(head_source, deliberate_fn, removed_payload)
-            )
+            if deliberate_fn and _function_direct_body_contains(
+                head_source, deliberate_fn, removed_payload
+            ):
+                return all(
+                    _source_function_has_genuine_replacement(ln, ranges, base_source, head_source)
+                    for ln in linenos
+                )
+            return True
 
         return [line[:240] for line in removed if not _can_exempt(line)]
     return [line[:240] for line in removed]
