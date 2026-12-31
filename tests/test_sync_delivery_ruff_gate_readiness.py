@@ -142,6 +142,7 @@ def test_evidence_acceptance_not_met_when_readiness_blocks() -> None:
     evidence = readiness.EvidenceReport(
         readiness=blocked,
         gate_runs=(),
+        pr_head_sha=blocked.sync_head_sha,
         pr_check_conclusions={},
         sync_core_unattributed_summary_for_head=False,
         **_no_followup_comment_fields(),
@@ -157,6 +158,7 @@ def test_main_evidence_exit_one_when_ready_but_acceptance_incomplete() -> None:
         return_value=readiness.EvidenceReport(
             readiness=ready,
             gate_runs=(),
+            pr_head_sha=ready.sync_head_sha,
             pr_check_conclusions={
                 "summary": "failure",
                 "python ci / lint-ruff": "success",
@@ -185,6 +187,7 @@ def test_main_evidence_exit_blocked_when_not_ready() -> None:
         return_value=readiness.EvidenceReport(
             readiness=blocked,
             gate_runs=(),
+            pr_head_sha=blocked.sync_head_sha,
             pr_check_conclusions={},
             sync_core_unattributed_summary_for_head=False,
             **_no_followup_comment_fields(),
@@ -254,6 +257,7 @@ def test_evidence_blocks_when_pr196_sync_core_reports_unattributed() -> None:
                 fix_commit_on_head_ancestry=True,
             ),
         ),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={
             "summary": "success",
             "python ci / lint-ruff": "success",
@@ -299,9 +303,11 @@ def _ready_readiness() -> readiness.ReadinessReport:
 
 
 def test_summary_check_pass_ignores_logs_summary_when_gate_summary_fails() -> None:
+    ready = _ready_readiness()
     evidence = readiness.EvidenceReport(
-        readiness=_ready_readiness(),
+        readiness=ready,
         gate_runs=(),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={
             "summary": "failure",
             "python ci / logs summary": "success",
@@ -327,6 +333,7 @@ def test_evidence_acceptance_met_when_gate_and_checks_green() -> None:
                 fix_commit_on_head_ancestry=True,
             ),
         ),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={
             "summary": "success",
             "python ci / lint-ruff": "success",
@@ -353,6 +360,7 @@ def test_qualifying_gate_run_rejects_stale_head_sha() -> None:
                 fix_commit_on_head_ancestry=True,
             ),
         ),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={
             "summary": "success",
             "python ci / lint-ruff": "success",
@@ -378,6 +386,7 @@ def test_qualifying_gate_run_rejects_sync_head_without_fix_ancestry() -> None:
                 fix_commit_on_head_ancestry=False,
             ),
         ),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={
             "summary": "success",
             "python ci / lint-ruff": "success",
@@ -402,6 +411,7 @@ def test_evidence_acceptance_not_met_when_summary_check_missing() -> None:
                 fix_commit_on_head_ancestry=True,
             ),
         ),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={"python ci / lint-ruff": "success"},
         sync_core_unattributed_summary_for_head=False,
         **_no_followup_comment_fields(),
@@ -422,6 +432,7 @@ def test_evidence_blocks_when_followup_issue_reports_unattributed() -> None:
                 fix_commit_on_head_ancestry=True,
             ),
         ),
+        pr_head_sha=ready.sync_head_sha,
         pr_check_conclusions={
             "summary": "success",
             "python ci / lint-ruff": "success",
@@ -709,6 +720,7 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
         return_value=readiness.EvidenceReport(
             readiness=ready,
             gate_runs=gate_runs,
+            pr_head_sha=ready.sync_head_sha,
             pr_check_conclusions={
                 "summary": "success",
                 "python ci / lint-ruff": "success",
@@ -719,3 +731,132 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
     ):
         code = readiness._main(["--evidence", "--json"])
     assert code == 0
+
+
+def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Issue #288 regression: PR checks from a different SHA must not certify sync head."""
+    import base64
+
+    sync_head = "a" * 40
+    pr_head = "c" * 40
+
+    def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        if path.endswith("/commits/sync%2Fworkflows-delivery"):
+            return {"sha": sync_head}, {}
+        if "/compare/" in path:
+            return {"status": "ahead"}, {}
+        if "pyproject.toml" in path:
+            return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
+        if "/actions/workflows/" in path:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 77,
+                        "head_sha": sync_head,
+                        "conclusion": "success",
+                    }
+                ]
+            }, {}
+        if "/actions/runs/77/jobs" in path:
+            return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
+        if "/pulls/196" in path:
+            return {"head": {"sha": pr_head}}, {}
+        if path.endswith("/issues/197"):
+            return {"state": "closed"}, {}
+        if path.startswith(f"/repos/o/r/commits/{pr_head}/check-runs"):
+            return {
+                "check_runs": [
+                    {"name": "summary", "conclusion": "success"},
+                    {"name": "python ci / lint-ruff", "conclusion": "success"},
+                ]
+            }, {}
+        if path.endswith(f"/commits/{pr_head}/status"):
+            return {"statuses": []}, {}
+        raise AssertionError(f"unexpected path: {path}")
+
+    with (
+        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
+        patch.object(readiness, "iter_issue_comments", return_value=iter([])),
+    ):
+        evidence = readiness.collect_evidence(repo="o/r", token="t")
+    assert evidence.acceptance_met is False
+    assert evidence.summary_check_pass is False
+    assert evidence.lint_ruff_check_pass is False
+    assert evidence.pr_check_conclusions == {}
+
+    with (
+        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
+        patch.object(readiness, "iter_issue_comments", return_value=iter([])),
+    ):
+        code = readiness._main(["--repo", "o/r", "--evidence", "--json"])
+    assert code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["acceptance_met"] is False
+    assert payload["summary_check_pass"] is False
+    assert payload["lint_ruff_check_pass"] is False
+
+
+def test_evidence_report_rejects_mismatched_pr_head_sha() -> None:
+    ready = _ready_readiness()
+    evidence = readiness.EvidenceReport(
+        readiness=ready,
+        gate_runs=(
+            readiness.GateRunEvidence(
+                run_id=9,
+                head_sha=ready.sync_head_sha,
+                workflow_conclusion="success",
+                summary_job_conclusion="success",
+                fix_commit_on_head_ancestry=True,
+            ),
+        ),
+        pr_head_sha="c" * 40,
+        pr_check_conclusions={
+            "summary": "success",
+            "python ci / lint-ruff": "success",
+        },
+        sync_core_unattributed_summary_for_head=False,
+        followup_issue_number=None,
+        followup_issue_unattributed_summary_for_head=False,
+    )
+    assert evidence.pr_head_matches_sync_head is False
+    assert evidence.summary_check_pass is False
+    assert evidence.lint_ruff_check_pass is False
+    assert evidence.acceptance_met is False
+    payload = readiness._evidence_to_json(evidence)
+    assert payload["pr_head_sha"] == "c" * 40
+    assert payload["pr_head_matches_sync_head"] is False
+
+
+def test_pr_check_conclusions_returns_empty_when_expected_head_mismatches() -> None:
+    def fail_if_called(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        raise AssertionError(f"should not fetch checks for mismatched SHA: {path}")
+
+    with (
+        patch.object(readiness, "pr_head_sha", return_value="c" * 40),
+        patch.object(readiness, "_request_json_with_headers", side_effect=fail_if_called),
+    ):
+        conclusions = readiness.pr_check_conclusions(
+            "o/r",
+            196,
+            expected_head_sha="a" * 40,
+        )
+    assert conclusions == {}
+
+
+def test_assess_readiness_pins_pyproject_lookup_to_resolved_head_sha() -> None:
+    seen_refs: list[str] = []
+
+    def fake_pyproject(repo: str, ref: str, *, token: str | None = None) -> bool:
+        seen_refs.append(ref)
+        return True
+
+    with (
+        patch.object(readiness, "ref_sha", return_value="a" * 40),
+        patch.object(readiness, "fix_commit_reachable_from_head", return_value=(True, "ahead")),
+        patch.object(readiness, "pyproject_has_sync_ruff_ignores", side_effect=fake_pyproject),
+    ):
+        report = readiness.assess_readiness(repo="o/r")
+    assert report.ready_for_gate_evidence is True
+    assert seen_refs == ["a" * 40]
