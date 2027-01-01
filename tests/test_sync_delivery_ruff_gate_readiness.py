@@ -796,16 +796,17 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
 
 
 @pytest.mark.parametrize(
-    "pr_head",
+    "pr_head, acceptance_expected",
     [
-        pytest.param("c" * 40, id="different-prefix"),
-        pytest.param("a" * 12 + "c" * 28, id="same-prefix"),
+        pytest.param("a" * 40, True, id="matching-head"),
+        pytest.param("c" * 40, False, id="different-prefix"),
+        pytest.param("a" * 12 + "c" * 28, False, id="same-prefix"),
     ],
 )
 def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
-    pr_head: str, capsys: pytest.CaptureFixture[str]
+    pr_head: str, acceptance_expected: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Issue #288 regression: PR checks from a different SHA must not certify sync head."""
+    """Green PR checks certify the sync head only when the full SHAs match."""
     import base64
 
     sync_head = "a" * 40
@@ -848,25 +849,20 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
         patch.object(readiness, "iter_issue_comments", return_value=iter([])),
     ):
-        evidence = readiness.collect_evidence(repo="o/r", token="t")
-    assert evidence.readiness.ready_for_gate_evidence is True
-    assert evidence.qualifying_gate_run is not None
-    assert evidence.qualifying_gate_run.head_sha == sync_head
-    assert evidence.acceptance_met is False
-    assert evidence.summary_check_pass is False
-    assert evidence.lint_ruff_check_pass is False
-    assert evidence.pr_check_conclusions == {}
-
-    with (
-        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
-        patch.object(readiness, "iter_issue_comments", return_value=iter([])),
-    ):
         code = readiness._main(["--repo", "o/r", "--evidence", "--json"])
-    assert code == 1
+    assert code == (0 if acceptance_expected else 1)
     payload = json.loads(capsys.readouterr().out)
-    assert payload["acceptance_met"] is False
-    assert payload["summary_check_pass"] is False
-    assert payload["lint_ruff_check_pass"] is False
+    assert payload["ready_for_gate_evidence"] is True
+    assert payload["qualifying_gate_run_id"] == 77
+    assert payload["gate_runs"][0]["head_sha"] == sync_head
+    assert payload["acceptance_met"] is acceptance_expected
+    assert payload["pr_head_sha"] == pr_head
+    assert payload["pr_head_matches_sync_head"] is acceptance_expected
+    assert payload["summary_check_pass"] is acceptance_expected
+    assert payload["lint_ruff_check_pass"] is acceptance_expected
+    assert payload["pr_check_conclusions"] == (
+        {"summary": "success", "python ci / lint-ruff": "success"} if acceptance_expected else {}
+    )
 
 
 def test_evidence_report_rejects_mismatched_pr_head_sha() -> None:
