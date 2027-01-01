@@ -786,6 +786,10 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
             "Task: `src/invalid path/metric_facts.py:139-140` is a prose label.",
             "src/deliverable_render/store/communication.py",
         ),
+        (
+            "Task: `src/deliverable_render/store/metric_facts.py: line 139` is a prose location.",
+            "src/deliverable_render/store/communication.py",
+        ),
     ],
     ids=[
         "prefer-metric-facts",
@@ -794,6 +798,7 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
         "first-source-path",
         "parent-path",
         "prose-label",
+        "prose-location",
     ],
 )
 def test_fallback_marker_links_deliberate_break_to_confirm_named_test(

@@ -27,10 +27,10 @@ index df7dd8b..0db5046 100644
      for text in (named_line, markdown):
 diff --git a/tests/test_deliberate_break_helper.py b/tests/test_deliberate_break_helper.py
 new file mode 100644
-index 0000000..534a3a2
+index 0000000..5f7b9e6
 --- /dev/null
 +++ b/tests/test_deliberate_break_helper.py
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,98 @@
 +"""Regression tests for deliberate-break target selection in shared automation."""
 +
 +import subprocess
@@ -38,6 +38,7 @@ index 0000000..534a3a2
 +from pathlib import Path
 +
 +import pytest
++
 +from scripts.check_deliberate_break import parse_deliberate_break_spec
 +
 +
@@ -105,6 +106,11 @@ index 0000000..534a3a2
 +        pytest.param("`src/metric_facts.py:42`", "src/metric_facts.py", id="metric-preferred"),
 +        pytest.param("` src/metric_facts.py:42 `", "src/metric_facts.py", id="padded-path"),
 +        pytest.param("`src/metric_facts.py:`", "src/metric_facts.py", id="trailing-colon"),
++        pytest.param(
++            "`src/metric_facts.py: line 42`",
++            "src/communication.py",
++            id="prose-location",
++        ),
 +        pytest.param("`src/module.py`", "src/communication.py", id="first-source-path"),
 +    ],
 +)
