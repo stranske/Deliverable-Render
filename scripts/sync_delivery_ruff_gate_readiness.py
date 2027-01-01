@@ -20,7 +20,7 @@ GATE_SUMMARY_MARKER_RE = re.compile(
     r"<!--\s*gate-summary:\s*pr=(\d+)\s+head=([0-9a-f]{12})\s*-->",
     re.IGNORECASE,
 )
-SYNC_CORE_MARKER_RE = re.compile(r"<!--\s*sync-core/v1(?=[\s:]|-->)(.*?)-->", re.DOTALL)
+SYNC_CORE_HANDOFF_MARKER_RE = re.compile(r"<!--\s*sync-core/v1:?\s+handoff(?=\s|-->)([^>]*)-->")
 SYNC_CORE_FINDING_RE = re.compile(
     r"(?:\bfinding\b|`summary`)\s+(?:(?P<present>(?:is\s+)?still\s+present)"
     r"|has\s+cleared|is\s+no\s+longer\s+present)\b",
@@ -408,7 +408,7 @@ def iter_issue_comments(
 
 
 def _followup_handoff_finding(body: str, pr_number: int, head_sha: str) -> bool | None:
-    marker = SYNC_CORE_MARKER_RE.search(body)
+    marker = SYNC_CORE_HANDOFF_MARKER_RE.search(body)
     if marker is None:
         return None
     fields = marker.group(1)
@@ -421,7 +421,7 @@ def _followup_handoff_finding(body: str, pr_number: int, head_sha: str) -> bool 
         if len(marked_sha) < 12 or not head_sha.lower().startswith(marked_sha):
             return None
     # An unscoped handoff applies to the finding tracked by the open follow-up issue.
-    finding = SYNC_CORE_FINDING_RE.search(SYNC_CORE_MARKER_RE.sub("", body))
+    finding = SYNC_CORE_FINDING_RE.search(SYNC_CORE_HANDOFF_MARKER_RE.sub("", body))
     return None if finding is None else finding.group("present") is not None
 
 

@@ -692,6 +692,11 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
             False,
             id="unmarked-comment",
         ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff-classification/v1 -->\nThe finding is still present.",
+            False,
+            id="sync-core-classification-comment",
+        ),
     ],
 )
 def test_collect_evidence_scans_followup_issue_when_open(
@@ -840,6 +845,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     ruff_passes = heads_match and ruff_conclusion == "success"
     expected_acceptance = summary_passes and ruff_passes
     check_requests: list[str] = []
+    pyproject_requests: list[str] = []
     pr_head_reads = 0
     pr_commit_path = f"/repos/o/r/commits/{pr_head}"
     sync_commit_path = f"/repos/o/r/commits/{sync_head}"
@@ -853,6 +859,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         if "/compare/" in path:
             return {"status": "ahead"}, {}
         if "pyproject.toml" in path:
+            pyproject_requests.append(path)
             return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
         if "/actions/workflows/" in path:
             return {
@@ -903,6 +910,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         {"summary": summary_state, "python ci / lint-ruff": ruff_conclusion} if heads_match else {}
     )
     assert pr_head_reads == 1
+    assert pyproject_requests == [f"/repos/o/r/contents/pyproject.toml?ref={sync_head}"]
     assert check_requests == ([check_runs_path, status_path] if heads_match else [])
 
 
