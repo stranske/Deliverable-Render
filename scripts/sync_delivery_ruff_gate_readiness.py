@@ -21,6 +21,10 @@ GATE_SUMMARY_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 SYNC_CORE_HANDOFF_MARKER_RE = re.compile(r"<!--\s*sync-core/v1:?\s+handoff(?=\s|-->)([^>]*)-->")
+SYNC_CORE_HANDOFF_SCOPE_RE = re.compile(
+    r"(?<![\w./-])(?P<repo>[\w.-]+/[\w.-]+)#(?P<pr>\d+)\s+head\s+`(?P<head>[0-9a-f]{12,40})`",
+    re.IGNORECASE,
+)
 SYNC_CORE_FINDING_RE = re.compile(
     r"(?:\bfinding\b|`summary`)\s+(?:(?P<present>(?:is\s+)?still\s+present)"
     r"|has\s+cleared|is\s+no\s+longer\s+present)\b",
@@ -407,21 +411,32 @@ def iter_issue_comments(
         path = _next_link_path(headers.get("link"))
 
 
-def _followup_handoff_finding(body: str, pr_number: int, head_sha: str) -> bool | None:
+def _followup_handoff_finding(body: str, repo: str, pr_number: int, head_sha: str) -> bool | None:
     marker = SYNC_CORE_HANDOFF_MARKER_RE.search(body)
     if marker is None:
         return None
     fields = marker.group(1)
-    pr = re.search(r"\bpr=(\S+)", fields)
+    prose = SYNC_CORE_HANDOFF_MARKER_RE.sub("", body)
+    scope = SYNC_CORE_HANDOFF_SCOPE_RE.search(prose)
+    pr = re.search(r"\bpr=(\S*)", fields)
+    head = re.search(r"\bhead=(\S*)", fields)
     if pr is not None and pr.group(1) != str(pr_number):
         return None
-    head = re.search(r"\bhead=(\S+)", fields)
-    if head is not None:
-        marked_sha = head.group(1).lower()
+    if (
+        pr is None
+        and scope is not None
+        and (scope["repo"].lower() != repo.lower() or scope["pr"] != str(pr_number))
+    ):
+        return None
+    scoped_sha = head.group(1) if head is not None else None
+    if scoped_sha is None and scope is not None:
+        scoped_sha = scope["head"]
+    if scoped_sha is not None:
+        marked_sha = scoped_sha.lower()
         if len(marked_sha) < 12 or not head_sha.lower().startswith(marked_sha):
             return None
     # An unscoped handoff applies to the finding tracked by the open follow-up issue.
-    finding = SYNC_CORE_FINDING_RE.search(SYNC_CORE_HANDOFF_MARKER_RE.sub("", body))
+    finding = SYNC_CORE_FINDING_RE.search(prose)
     return None if finding is None else finding.group("present") is not None
 
 
@@ -448,7 +463,7 @@ def sync_core_unattributed_summary_for_head(
             message = body.lower()
             finding = "unattributed" in message and "summary" in message
         elif issue_number != pr_number:
-            handoff_finding = _followup_handoff_finding(body, pr_number, head_sha)
+            handoff_finding = _followup_handoff_finding(body, repo, pr_number, head_sha)
             if handoff_finding is None:
                 continue
             finding = handoff_finding

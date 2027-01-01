@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -804,6 +806,75 @@ def test_collect_evidence_scans_followup_issue_when_open(
     assert code == (1 if blocks_acceptance else 0)
     assert evidence["followup_issue_number"] == 197
     assert evidence["followup_issue_unattributed_summary_for_head"] is blocks_acceptance
+
+
+REOPEN_HANDOFF_HEAD = "7b4343b458da6921eb4a0200628d218fe0f6e1a8"
+
+
+@pytest.mark.parametrize(
+    "repo, pr_number, head, acceptance_met",
+    [
+        pytest.param(
+            "stranske/Deliverable-Render",
+            196,
+            REOPEN_HANDOFF_HEAD,
+            False,
+            id="matching-head",
+        ),
+        pytest.param("stranske/Deliverable-Render", 196, "a" * 40, True, id="stale-head"),
+        pytest.param(
+            "stranske/Deliverable-Render",
+            198,
+            REOPEN_HANDOFF_HEAD,
+            True,
+            id="other-pr",
+        ),
+        pytest.param("o/r", 196, REOPEN_HANDOFF_HEAD, True, id="other-repo"),
+    ],
+)
+def test_collect_evidence_scopes_real_followup_reopen(
+    repo: str, pr_number: int, head: str, acceptance_met: bool
+) -> None:
+    # https://github.com/stranske/Deliverable-Render/issues/197#issuecomment-7544824455
+    comment = {
+        "body": (
+            "<!-- sync-core/v1 handoff fp=17cd5ac7f7d9ab56 -->\n"
+            "Reopened: this issue was closed as completed, but the same finding is still present on "
+            "stranske/Deliverable-Render#196 head `7b4343b458da` (round 20261209T081558Z). "
+            "Failing check/thread: https://github.com/stranske/Deliverable-Render/actions/runs/48235540260/job/148073241650"
+        ),
+        "created_at": "2026-12-09T08:16:34Z",
+    }
+
+    def fake_comments(
+        repo: str, issue_number: int, *, token: str | None = None
+    ) -> Iterator[dict[str, str]]:
+        return iter([comment] if issue_number == 197 else [])
+
+    with (
+        patch.object(
+            readiness,
+            "assess_readiness",
+            return_value=replace(_ready_readiness(), repo=repo, sync_head_sha=head),
+        ),
+        patch.object(
+            readiness,
+            "collect_gate_run_evidence",
+            return_value=(readiness.GateRunEvidence(77, head, "success", "success", True),),
+        ),
+        patch.object(readiness, "pr_head_sha", return_value=head),
+        patch.object(
+            readiness,
+            "commit_check_conclusions",
+            return_value={"summary": "success", "python ci / lint-ruff": "success"},
+        ),
+        patch.object(readiness, "issue_is_open", return_value=True),
+        patch.object(readiness, "iter_issue_comments", side_effect=fake_comments),
+    ):
+        evidence = readiness.collect_evidence(repo=repo, sync_pr_number=pr_number)
+
+    assert evidence.acceptance_met is acceptance_met
+    assert evidence.followup_issue_unattributed_summary_for_head is (not acceptance_met)
 
 
 def test_pyproject_missing_on_ref_returns_false() -> None:
