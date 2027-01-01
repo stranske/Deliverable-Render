@@ -77,14 +77,20 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
     assert "test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag" in combined
 
 
-def test_check_deliberate_break_script_is_mypy_clean() -> None:
-    """Gate requires the helper to type-check, including paths inferred from PR prose."""
+@pytest.mark.parametrize(
+    "mypy_options",
+    [(), ("--config-file=",)],
+    ids=["consumer-config", "standalone"],
+)
+def test_check_deliberate_break_script_is_mypy_clean(mypy_options: tuple[str, ...]) -> None:
+    """The synced helper must return typed paths even without consumer mypy settings."""
 
     proc = subprocess.run(
         [
             sys.executable,
             "-m",
             "mypy",
+            *mypy_options,
             "--warn-return-any",
             "scripts/check_deliberate_break.py",
         ],
