@@ -83,8 +83,10 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
         ("--config-file", "pyproject.toml"),
         ("--config-file=", "--strict"),
         ("--config-file=", "--warn-return-any"),
+        ("--config-file", "pyproject.toml", "--python-version", "3.14"),
+        ("--config-file", "pyproject.toml", "--python-version", "3.15"),
     ],
-    ids=["consumer-config", "standalone", "warn-return-any"],
+    ids=["consumer-config", "standalone", "warn-return-any", "python314", "python315"],
 )
 def test_check_deliberate_break_script_is_mypy_clean(
     mypy_options: tuple[str, ...], tmp_path: Path
