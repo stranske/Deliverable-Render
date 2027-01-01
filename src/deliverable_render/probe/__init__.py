@@ -22,7 +22,9 @@ class _ProbePackage(ModuleType):
             and isinstance(value, ModuleType)
             and value is sys.modules.get(f"{__name__}.build_probe")
         ):
-            # Importlib registers the child in sys.modules before binding it here.
+            # Importlib registers the child in sys.modules before binding it here. Keeping the
+            # function means ``import ...build_probe as x`` yields it; use import_module for
+            # the module itself.
             return
         super().__setattr__(name, value)
 

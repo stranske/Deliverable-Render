@@ -16,7 +16,7 @@ import deliverable_render.probe as probe
 from deliverable_render.probe.build_probe import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
-_PROBE_SUBPROCESS_ENV = {
+_PROBE_CLI_ENV = {
     **os.environ,
     "PYTHONPATH": str(ROOT / "src"),
     "PYTHONOPTIMIZE": "",  # Keep the assertions in the import-order subprocesses enabled.
@@ -450,7 +450,7 @@ assert callable(probe.build_probe)
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_SUBPROCESS_ENV,
+        env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -468,7 +468,7 @@ assert first == second
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_SUBPROCESS_ENV,
+        env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -513,7 +513,7 @@ assert package_build_probe_after(False) == direct_build_probe(False)
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_SUBPROCESS_ENV,
+        env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -555,7 +555,7 @@ assert package_build_probe(include_pyodide_stage=False) == direct_build_probe(
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_SUBPROCESS_ENV,
+        env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -590,7 +590,95 @@ def test_probe_package_export_remains_callable_after_builder_error(
     assert probe.build_probe() == submodule.build_probe()
 
 
+def test_probe_submodule_access_with_package_function_binding() -> None:
+    # Issue #308 asks for the package function to win over the child-module binding, so
+    # ``import ... as`` yields that function; the module is reached through importlib.
+    script = """
+import sys
+from importlib import import_module
+from unittest import mock
+
+import deliverable_render.probe as probe
+import deliverable_render.probe.build_probe as bound
+
+module_name = "deliverable_render.probe.build_probe"
+submodule = import_module(module_name)
+assert submodule is sys.modules[module_name]
+assert callable(submodule.main)
+assert bound is probe.build_probe
+assert bound is not submodule
+assert bound() == submodule.build_probe()
+
+with mock.patch(f"{module_name}.build_probe", return_value="patched") as patched:
+    assert submodule.build_probe is patched
+    assert probe.build_probe() == "patched"
+assert probe.build_probe() == submodule.build_probe() != "patched"
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
+    out = tmp_path / "probe.html"
+    module = ["-m", "deliverable_render.probe.build_probe"]
+
+    proc = subprocess.run(
+        [sys.executable, *module, "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "found in sys.modules after import of package" not in proc.stderr
+    written = out.read_text(encoding="utf-8")
+    assert written == build_probe()
+    assert out.stat().st_size > 1000
+    assert "Run probe" in written
+
+    no_pyodide = tmp_path / "probe-no-pyodide.html"
+    proc_no_pyodide = subprocess.run(
+        [sys.executable, *module, "--no-pyodide", "--out", str(no_pyodide)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc_no_pyodide.returncode == 0, proc_no_pyodide.stderr
+    assert no_pyodide.read_text(encoding="utf-8") == build_probe(include_pyodide_stage=False)
+
+    sentinel = "<!-- refuse-overwrite-sentinel -->\n"
+    out.write_text(sentinel, encoding="utf-8")
+
+    proc_overwrite = subprocess.run(
+        [sys.executable, *module, "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc_overwrite.returncode == 2
+    assert "already exists" in proc_overwrite.stderr
+    assert out.read_text(encoding="utf-8") == sentinel
+
+    proc_force = subprocess.run(
+        [sys.executable, *module, "--force", "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc_force.returncode == 0, proc_force.stderr
+    assert out.read_text(encoding="utf-8") == build_probe()
+
+
+def test_build_probe_cli_is_byte_exact_without_runtime_warnings(tmp_path: Path) -> None:
     def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
         proc = subprocess.run(
             [sys.executable, "-m", "deliverable_render.probe.build_probe", *args],
@@ -598,32 +686,19 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
             capture_output=True,
             text=True,
             check=False,
-            env={**_PROBE_SUBPROCESS_ENV, "PYTHONWARNINGS": "default"},
+            env={**_PROBE_CLI_ENV, "PYTHONWARNINGS": "default"},
         )
         assert "RuntimeWarning" not in proc.stderr, proc.stderr
         return proc
 
     out = tmp_path / "probe.html"
-    proc = run_cli("--out", out.name)
-    assert proc.returncode == 0, proc.stderr
-    written = out.read_bytes()
-    assert written == build_probe().encode("utf-8")
-    assert len(written) > 1000
-    assert b"Run probe" in written
-
-    no_pyodide = tmp_path / "probe-no-pyodide.html"
-    proc_no_pyodide = run_cli("--no-pyodide", "--out", no_pyodide.name)
-    assert proc_no_pyodide.returncode == 0, proc_no_pyodide.stderr
-    assert no_pyodide.read_bytes() == build_probe(include_pyodide_stage=False).encode("utf-8")
-
     sentinel = b"existing output\r\n"
     out.write_bytes(sentinel)
-
-    proc_overwrite = run_cli("--out", out.name)
-    assert proc_overwrite.returncode == 2
-    assert "already exists" in proc_overwrite.stderr
+    assert run_cli("--out", out.name).returncode == 2
     assert out.read_bytes() == sentinel
 
-    proc_force = run_cli("--force", "--out", out.name)
-    assert proc_force.returncode == 0, proc_force.stderr
-    assert out.read_bytes() == written
+    assert run_cli("--force", "--out", out.name).returncode == 0
+    assert out.read_bytes() == build_probe().encode("utf-8")
+
+    assert run_cli("--force", "--no-pyodide", "--out", out.name).returncode == 0
+    assert out.read_bytes() == build_probe(include_pyodide_stage=False).encode("utf-8")
