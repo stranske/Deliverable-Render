@@ -469,7 +469,7 @@ assert first == second
     assert proc.returncode == 0, proc.stderr
 
 
-@pytest.mark.parametrize("first_use", ["package_call", "submodule_import"])
+@pytest.mark.parametrize("first_use", ["package_call", "direct_call"])
 def test_probe_package_export_survives_package_first_import(first_use: str) -> None:
     script = """
 import sys
@@ -480,17 +480,23 @@ from deliverable_render.probe import build_probe as package_build_probe
 
 module_name = "deliverable_render.probe.build_probe"
 assert module_name not in sys.modules
-if sys.argv[1] == "submodule_import":
-    import_module(module_name)
-    assert probe.build_probe is package_build_probe
+if sys.argv[1] == "direct_call":
+    from deliverable_render.probe.build_probe import build_probe as direct_build_probe
 
-first = package_build_probe()
+    first = direct_build_probe()
+else:
+    first = package_build_probe()
+
+from deliverable_render.probe import build_probe as package_build_probe_after
+from deliverable_render.probe.build_probe import build_probe as direct_build_probe
+
+assert module_name in sys.modules
 submodule = import_module(module_name)
 assert sys.modules[module_name] is submodule
-assert probe.build_probe is package_build_probe
-assert first == submodule.build_probe()
-assert probe.build_probe() == first
-assert probe.build_probe(False) == submodule.build_probe(False)
+assert submodule.build_probe is direct_build_probe
+assert probe.build_probe is package_build_probe is package_build_probe_after
+assert package_build_probe_after() == direct_build_probe() == first
+assert package_build_probe_after(False) == direct_build_probe(False)
 """
     proc = subprocess.run(
         [sys.executable, "-c", script, first_use],
