@@ -812,10 +812,16 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
     assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
 
 
-def test_text_mutation_falls_back_to_script_outside_src() -> None:
-    body = """\
+@pytest.mark.parametrize(
+    "source_reference",
+    ["The change is scoped to the helper.", "A prose label refers to `src/metric facts.py:42`."],
+    ids=["no-src-reference", "prose-label"],
+)
+def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -> None:
+    body = f"""\
 ## Tasks
 - Update `scripts/check_deliberate_break.py`.
+- {source_reference}
 
 ## Acceptance Criteria
 - Named test: `tests/test_helper.py::test_selected_source`.
