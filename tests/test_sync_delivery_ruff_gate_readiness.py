@@ -722,7 +722,11 @@ def test_collect_evidence_scans_followup_issue_when_open(
                 {
                     "body": f"<!-- gate-summary: pr=196 head={head[:12]} -->\nAll checks green.",
                     "updated_at": "2026-01-01T00:00:00Z",
-                }
+                },
+                {
+                    "body": "The finding has cleared.\n<!-- sync-core/v1: handoff fp=abc123 -->",
+                    "updated_at": "2026-01-01T01:00:00Z",
+                },
             ], {
                 "link": '<https://api.github.com/repos/o/r/issues/197/comments?per_page=100&page=2>; rel="next"'
             }
@@ -730,7 +734,7 @@ def test_collect_evidence_scans_followup_issue_when_open(
             return [
                 {
                     "body": comment_body.format(head=head, short_head=head[:12]),
-                    "updated_at": "2026-01-02T00:00:00Z",
+                    "created_at": "2026-01-02T00:00:00Z",
                 },
                 {
                     "body": (
@@ -758,7 +762,8 @@ def test_collect_evidence_scans_followup_issue_when_open(
     assert evidence.qualifying_gate_run is not None
     assert evidence.summary_check_pass is True
     assert evidence.lint_ruff_check_pass is True
-    assert evidence.acceptance_met is (not blocks_acceptance)
+    expected_acceptance = not blocks_acceptance
+    assert evidence.acceptance_met is expected_acceptance
     assert evidence.followup_issue_number == 197
     assert evidence.followup_issue_unattributed_summary_for_head is blocks_acceptance
 
@@ -815,6 +820,7 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
         ),
         pytest.param("c" * 40, "success", "success", "failure", id="different-prefix"),
         pytest.param("a" * 12 + "c" * 28, "success", "success", "failure", id="same-prefix"),
+        pytest.param("c" * 40, "success", "success", None, id="green-pr-no-sync-checks"),
         pytest.param("c" * 40, "success", "success", "success", id="different-heads-both-green"),
     ],
 )
@@ -822,7 +828,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     pr_head: str,
     summary_state: str,
     ruff_conclusion: str,
-    sync_ruff_conclusion: str,
+    sync_ruff_conclusion: str | None,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Green PR checks certify the sync head only when the full SHAs match."""
@@ -832,6 +838,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     heads_match = pr_head == sync_head
     summary_passes = heads_match and summary_state == "success"
     ruff_passes = heads_match and ruff_conclusion == "success"
+    expected_acceptance = summary_passes and ruff_passes
     check_requests: list[str] = []
     pr_head_reads = 0
     pr_commit_path = f"/repos/o/r/commits/{pr_head}"
@@ -867,9 +874,13 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         if path in (check_runs_path, f"{sync_commit_path}/check-runs?per_page=100"):
             check_requests.append(path)
             conclusion = ruff_conclusion if path == check_runs_path else sync_ruff_conclusion
+            if conclusion is None:
+                return {"check_runs": []}, {}
             return {"check_runs": [{"name": "python ci / lint-ruff", "conclusion": conclusion}]}, {}
         if path in (status_path, f"{sync_commit_path}/status"):
             check_requests.append(path)
+            if path != status_path and sync_ruff_conclusion is None:
+                return {"statuses": []}, {}
             return {"statuses": [{"context": "summary", "state": summary_state}]}, {}
         raise AssertionError(f"unexpected path: {path}")
 
@@ -882,8 +893,8 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     assert payload["ready_for_gate_evidence"] is True
     assert payload["qualifying_gate_run_id"] == 77
     assert payload["gate_runs"][0]["head_sha"] == sync_head
-    assert payload["acceptance_met"] is (summary_passes and ruff_passes)
-    assert code == (0 if summary_passes and ruff_passes else 1)
+    assert payload["acceptance_met"] is expected_acceptance
+    assert code == (0 if expected_acceptance else 1)
     assert payload["pr_head_sha"] == pr_head
     assert payload["pr_head_matches_sync_head"] is heads_match
     assert payload["summary_check_pass"] is summary_passes
