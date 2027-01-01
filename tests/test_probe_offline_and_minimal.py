@@ -6,10 +6,13 @@ import re
 import subprocess
 import sys
 from html.parser import HTMLParser
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
+import deliverable_render.probe as probe
 from deliverable_render.probe.build_probe import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -519,6 +522,18 @@ assert package_build_probe(False) == direct_build_probe(False)
         env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_probe_package_preserves_ordinary_attribute_assignments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    submodule = import_module("deliverable_render.probe.build_probe")
+    same_name_module = ModuleType(submodule.__name__)
+
+    monkeypatch.setattr(probe, "module_alias", submodule, raising=False)
+    assert vars(probe)["module_alias"] is submodule
+    monkeypatch.setattr(probe, "build_probe", same_name_module)
+    assert probe.build_probe is same_name_module
 
 
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
