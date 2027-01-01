@@ -58,6 +58,7 @@ render/html         deep-linked single-page hub renderer
 render/pptx         manifest-gated deck builder: a prior slide with no successor and no recorded reason fails the build
 render/docx         memo renderer
 render/probe        capability probes an operator can run in a locked-down environment and send back
+                    (`python -m deliverable_render.probe.build_probe --out probe.html`)
 ```
 
 ## Interoperability

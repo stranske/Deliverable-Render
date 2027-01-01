@@ -29,6 +29,7 @@ dependencies = [
 ]
 
 [project.scripts]
+build-probe = "deliverable_render.probe.build_probe:main"
 render-docx-memo = "deliverable_render.cli.render_docx:main"
 render-html-hub = "deliverable_render.cli.render_html:main"
 render-pptx-deck = "deliverable_render.cli.render_pptx:main"

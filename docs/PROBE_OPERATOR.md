@@ -5,7 +5,9 @@ before committing to WebAssembly or Pyodide delivery.
 
 ## Steps
 
-1. Obtain the single HTML file built by `build_probe.py` (or from the release artifact).
+1. Build the probe HTML on a machine that has this repository installed:
+   `python -m deliverable_render.probe.build_probe --out probe.html`
+   (or `build-probe --out probe.html` after `pip install -e .`).
 2. Copy only that file to the target machine. Do not rename paths inside the summary.
 3. Open the file locally in the browser under test (double-click or **File → Open**).
 4. Click **Run probe** and wait for the table to populate.
