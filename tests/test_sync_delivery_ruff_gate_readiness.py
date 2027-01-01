@@ -671,6 +671,11 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
             id="sync-core-issue-level-reopen",
         ),
         pytest.param(
+            "<!-- sync-core/v1: handoff-->\nReopened because the finding is still present.",
+            True,
+            id="sync-core-marker-only-reopen",
+        ),
+        pytest.param(
             "<!-- sync-core/v1 handoff pr=196 head=deadcafe1234 -->\n"
             "Reopened because the finding is still present.",
             False,
@@ -736,6 +741,7 @@ def test_collect_evidence_scans_followup_issue_when_open(
                 "link": '<https://api.github.com/repos/o/r/issues/197/comments?per_page=100&page=2>; rel="next"'
             }
         if path.endswith("/issues/197/comments?per_page=100&page=2"):
+            stale_head = head[:12] + "c" * 28
             return [
                 {
                     "body": comment_body.format(head=head, short_head=head[:12]),
@@ -743,10 +749,17 @@ def test_collect_evidence_scans_followup_issue_when_open(
                 },
                 {
                     "body": (
+                        f"<!-- sync-core/v1 handoff pr=196 head={stale_head} -->\n"
+                        "The finding has cleared."
+                    ),
+                    "updated_at": "2026-01-03T00:00:00Z",
+                },
+                {
+                    "body": (
                         "Rechecking the finding after the latest Gate run.\n"
                         "<!-- sync-core/v1: handoff -->"
                     ),
-                    "updated_at": "2026-01-03T00:00:00Z",
+                    "updated_at": "2026-01-04T00:00:00Z",
                 },
             ], {}
         if "/pulls/196" in path:
@@ -837,6 +850,14 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
         pytest.param("c" * 40, "success", "success", None, False, id="green-pr-no-sync-checks"),
         pytest.param(
             "c" * 40, "success", "success", "success", False, id="different-heads-both-green"
+        ),
+        pytest.param(
+            "a" * 12 + "c" * 28,
+            "success",
+            "success",
+            "success",
+            True,
+            id="same-prefix-both-green",
         ),
         pytest.param("a" * 40, "success", "success", None, True, id="matching-head-green-statuses"),
         pytest.param(
