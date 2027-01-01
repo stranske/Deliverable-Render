@@ -730,7 +730,14 @@ def test_collect_evidence_scans_followup_issue_when_open(
                 {
                     "body": comment_body.format(head=head, short_head=head[:12]),
                     "updated_at": "2026-01-02T00:00:00Z",
-                }
+                },
+                {
+                    "body": (
+                        "Rechecking the finding after the latest Gate run.\n"
+                        "<!-- sync-core/v1: handoff -->"
+                    ),
+                    "updated_at": "2026-01-03T00:00:00Z",
+                },
             ], {}
         if "/pulls/196" in path:
             return {"head": {"sha": head}}, {}
@@ -810,8 +817,13 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     import base64
 
     sync_head = "a" * 40
+    check_requests: list[str] = []
+    pr_head_reads = 0
+    check_runs_path = f"/repos/o/r/commits/{pr_head}/check-runs?per_page=100"
+    status_path = f"/repos/o/r/commits/{pr_head}/status"
 
     def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        nonlocal pr_head_reads
         if path.endswith("/commits/sync%2Fworkflows-delivery"):
             return {"sha": sync_head}, {}
         if "/compare/" in path:
@@ -831,17 +843,20 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         if "/actions/runs/77/jobs" in path:
             return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if "/pulls/196" in path:
+            pr_head_reads += 1
             return {"head": {"sha": pr_head}}, {}
         if path.endswith("/issues/197"):
             return {"state": "closed"}, {}
-        if path.startswith(f"/repos/o/r/commits/{pr_head}/check-runs"):
+        if path == check_runs_path:
+            check_requests.append(path)
             return {
                 "check_runs": [
                     {"name": "summary", "conclusion": "success"},
                     {"name": "python ci / lint-ruff", "conclusion": "success"},
                 ]
             }, {}
-        if path.endswith(f"/commits/{pr_head}/status"):
+        if path == status_path:
+            check_requests.append(path)
             return {"statuses": []}, {}
         raise AssertionError(f"unexpected path: {path}")
 
@@ -863,6 +878,8 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     assert payload["pr_check_conclusions"] == (
         {"summary": "success", "python ci / lint-ruff": "success"} if acceptance_expected else {}
     )
+    assert pr_head_reads == 1
+    assert check_requests == ([check_runs_path, status_path] if acceptance_expected else [])
 
 
 def test_evidence_report_rejects_mismatched_pr_head_sha() -> None:
