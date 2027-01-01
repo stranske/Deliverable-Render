@@ -8,6 +8,8 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
+import pytest
+
 from deliverable_render.probe.build_probe import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -427,7 +429,8 @@ def test_operator_instructions_present() -> None:
     assert "Local-file link check target." in html
 
 
-def test_probe_package_export_survives_package_first_import() -> None:
+@pytest.mark.parametrize("first_use", ["package_call", "submodule_import"])
+def test_probe_package_export_survives_package_first_import(first_use: str) -> None:
     script = """
 import sys
 from importlib import import_module
@@ -437,6 +440,10 @@ from deliverable_render.probe import build_probe as package_build_probe
 
 module_name = "deliverable_render.probe.build_probe"
 assert module_name not in sys.modules
+if sys.argv[1] == "submodule_import":
+    import_module(module_name)
+    assert probe.build_probe is package_build_probe
+
 first = package_build_probe()
 submodule = import_module(module_name)
 assert sys.modules[module_name] is submodule
@@ -446,7 +453,7 @@ assert probe.build_probe() == first
 assert probe.build_probe(False) == submodule.build_probe(False)
 """
     proc = subprocess.run(
-        [sys.executable, "-c", script],
+        [sys.executable, "-c", script, first_use],
         capture_output=True,
         text=True,
         check=False,
