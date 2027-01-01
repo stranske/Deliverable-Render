@@ -700,7 +700,7 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
     ],
 )
 def test_collect_evidence_scans_followup_issue_when_open(
-    comment_body: str, blocks_acceptance: bool
+    comment_body: str, blocks_acceptance: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ready = _ready_readiness()
     head = ready.sync_head_sha
@@ -763,14 +763,18 @@ def test_collect_evidence_scans_followup_issue_when_open(
         raise AssertionError(path)
 
     with patch.object(readiness, "_request_json_with_headers", side_effect=fake_request):
-        evidence = readiness.collect_evidence(repo="o/r", token="t")
-    assert evidence.qualifying_gate_run is not None
-    assert evidence.summary_check_pass is True
-    assert evidence.lint_ruff_check_pass is True
-    expected_acceptance = not blocks_acceptance
-    assert evidence.acceptance_met is expected_acceptance
-    assert evidence.followup_issue_number == 197
-    assert evidence.followup_issue_unattributed_summary_for_head is blocks_acceptance
+        code = readiness._main(["--repo", "o/r", "--evidence", "--json"])
+    evidence = json.loads(capsys.readouterr().out)
+    assert evidence["ready_for_gate_evidence"] is True
+    assert evidence["qualifying_gate_run_id"] == 77
+    assert evidence["pr_head_matches_sync_head"] is True
+    assert evidence["summary_check_pass"] is True
+    assert evidence["lint_ruff_check_pass"] is True
+    assert evidence["sync_core_unattributed_summary_for_head"] is False
+    assert evidence["acceptance_met"] is (not blocks_acceptance)
+    assert code == (1 if blocks_acceptance else 0)
+    assert evidence["followup_issue_number"] == 197
+    assert evidence["followup_issue_unattributed_summary_for_head"] is blocks_acceptance
 
 
 def test_pyproject_missing_on_ref_returns_false() -> None:
