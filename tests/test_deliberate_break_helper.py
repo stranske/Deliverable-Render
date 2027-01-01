@@ -77,14 +77,28 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
     assert "test_named_test_line_with_pytest_node_id_is_not_confused_with_force_flag" in combined
 
 
-def test_check_deliberate_break_script_is_mypy_clean() -> None:
-    """Regression: _fallback_marker else-branch must not assign str | None to a str binding."""
+@pytest.mark.parametrize(
+    "mypy_options",
+    [
+        ("--config-file", "pyproject.toml"),
+        ("--config-file=", "--strict"),
+        ("--config-file=", "--warn-return-any"),
+    ],
+    ids=["consumer-config", "standalone", "warn-return-any"],
+)
+def test_check_deliberate_break_script_is_mypy_clean(
+    mypy_options: tuple[str, ...], tmp_path: Path
+) -> None:
+    """Sync PR #310 inferred Any for paths returned by _infer_break_file."""
 
     proc = subprocess.run(
         [
             sys.executable,
             "-m",
             "mypy",
+            *mypy_options,
+            "--cache-dir",
+            str(tmp_path / "mypy-cache"),
             "scripts/check_deliberate_break.py",
         ],
         cwd=Path(__file__).resolve().parents[1],
@@ -748,14 +762,51 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
     assert "test_real_document_metrics_link_every_return_page" not in picked
 
 
-def test_fallback_marker_links_deliberate_break_to_confirm_named_test() -> None:
-    markdown = """\
+@pytest.mark.parametrize(
+    ("additional_task", "expected_break_file"),
+    [
+        (
+            "Task: `src/deliverable_render/store/metric_facts.py:139-140` reads fields.",
+            "src/deliverable_render/store/metric_facts.py",
+        ),
+        (
+            "Task: ` src/deliverable_render/store/metric_facts.py:139-140 ` reads fields.",
+            "src/deliverable_render/store/metric_facts.py",
+        ),
+        (
+            "Task: `src/deliverable_render/store/metric_facts.py:` reads fields.",
+            "src/deliverable_render/store/metric_facts.py",
+        ),
+        ("", "src/deliverable_render/store/communication.py"),
+        (
+            "Task: `src/../metric_facts.py:139-140` is outside the source tree.",
+            "src/deliverable_render/store/communication.py",
+        ),
+        (
+            "Task: `src/invalid path/metric_facts.py:139-140` is a prose label.",
+            "src/deliverable_render/store/communication.py",
+        ),
+    ],
+    ids=[
+        "prefer-metric-facts",
+        "padded-source-path",
+        "source-path-ending-in-colon",
+        "first-source-path",
+        "parent-path",
+        "prose-label",
+    ],
+)
+def test_fallback_marker_links_deliberate_break_to_confirm_named_test(
+    additional_task: str, expected_break_file: str
+) -> None:
+    markdown = f"""\
 ## Acceptance Criteria
 - Named test: `tests/store/test_join_trend_metrics_real_documents.py::test_real_document_metrics_link_every_return_page` passes.
 - Named test: a new `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`.
 - Deliberate-break → revert: drop `return_basis` from the text. Confirm `test_metric_text_names_basis_currency_and_window` fails, then revert.
 
-Task: `src/deliverable_render/store/metric_facts.py:139-140` reads fields.
+Task: `src/deliverable_render/store/communication.py:120` prepares the output.
+{additional_task}
 """
     section = markdown.split("## Acceptance Criteria", 1)[1]
     spec = _fallback_marker(section, markdown)
@@ -763,7 +814,7 @@ Task: `src/deliverable_render/store/metric_facts.py:139-140` reads fields.
     assert spec.test_id == (
         "tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window"
     )
-    assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
+    assert spec.break_file == expected_break_file
 
 
 def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -> None:
@@ -781,6 +832,34 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
         "tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window"
     )
     assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
+
+
+@pytest.mark.parametrize(
+    "source_reference",
+    [
+        pytest.param("The change is scoped to the helper.", id="no-src-reference"),
+        pytest.param("An example uses `/workspace/metric_facts.py:42`.", id="absolute-path"),
+        pytest.param("A prose label refers to `src/metric facts.py:42`.", id="prose-label"),
+        pytest.param("An example uses `src/../metric_facts.py:42`.", id="parent-path"),
+        pytest.param(r"An example uses `src/pkg\..\metric_facts.py:42`.", id="backslash-parent"),
+    ],
+)
+def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -> None:
+    body = f"""\
+## Tasks
+- {source_reference}
+- Update `scripts/check_deliberate_break.py`.
+
+## Acceptance Criteria
+- Named test: `tests/test_helper.py::test_selected_source`.
+- Deliberate-break → revert: drop `selected_source` from the text.
+  Confirm `test_selected_source` fails, then revert.
+"""
+    spec = parse_deliberate_break_spec(body)
+
+    assert spec is not None
+    assert spec.test_id == "tests/test_helper.py::test_selected_source"
+    assert spec.break_file == "scripts/check_deliberate_break.py"
 
 
 def test_fallback_named_test_line_skips_passing_control_listed_first() -> None:

@@ -382,6 +382,10 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
         stem, sep, ext = name.rpartition(".")
         return bool(sep and stem and ext)
 
+    def _is_repo_relative_path(path: str) -> bool:
+        candidate = PurePosixPath(path.replace("\\", "/"))
+        return not candidate.is_absolute() and ".." not in candidate.parts
+
     def _candidate_paths(text: str) -> list[str]:
         paths: list[str] = []
         for path in re.findall(r"`([^`]+)`", text):
@@ -393,6 +397,8 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
             if re.search(r"\s", normalized):
                 continue
             path_only = normalized.split(":", 1)[0]
+            if not _is_repo_relative_path(path_only):
+                continue
             if "/" in path_only or path_only.endswith((".py", ".yml", ".yaml", ".js")):
                 paths.append(path_only)
         return paths
@@ -421,16 +427,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
         r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
     )
     if text_mutation:
-        implementation_paths = [
-            str(path)
-            for path in re.findall(r"`(src/[^`:]+\.py)(?::[^`]+)?`", markdown)
-            if "/" in path and not path.endswith("test_")
+        source_paths: list[str] = [
+            path
+            for path in _candidate_paths(markdown)
+            if path.startswith("src/") and path.endswith(".py")
         ]
-        metric_paths = [path for path in implementation_paths if "metric_facts" in path]
+        metric_paths = [path for path in source_paths if "metric_facts" in path]
         if metric_paths:
             return metric_paths[0]
-        if implementation_paths:
-            return implementation_paths[0]
+        if source_paths:
+            return source_paths[0]
 
     ordered_paths: list[str] = []
     for text in (named_line, markdown):
