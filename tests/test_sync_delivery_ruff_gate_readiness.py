@@ -665,7 +665,8 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
             id="sync-core-reopen",
         ),
         pytest.param(
-            "Reopened because the finding is still present.\n<!-- sync-core/v1: handoff -->",
+            "<!-- sync-core/v1 handoff fp=abc123 -->\n"
+            "Reopened because the finding is still present.",
             True,
             id="sync-core-issue-level-reopen",
         ),
@@ -803,20 +804,23 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
 
 
 @pytest.mark.parametrize(
-    "pr_head, acceptance_expected",
+    "pr_head, summary_state",
     [
-        pytest.param("a" * 40, True, id="matching-head"),
-        pytest.param("c" * 40, False, id="different-prefix"),
-        pytest.param("a" * 12 + "c" * 28, False, id="same-prefix"),
+        pytest.param("a" * 40, "success", id="matching-head"),
+        pytest.param("a" * 40, "failure", id="matching-head-failed-summary-status"),
+        pytest.param("c" * 40, "success", id="different-prefix"),
+        pytest.param("a" * 12 + "c" * 28, "success", id="same-prefix"),
     ],
 )
 def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
-    pr_head: str, acceptance_expected: bool, capsys: pytest.CaptureFixture[str]
+    pr_head: str, summary_state: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Green PR checks certify the sync head only when the full SHAs match."""
     import base64
 
     sync_head = "a" * 40
+    heads_match = pr_head == sync_head
+    acceptance_expected = heads_match and summary_state == "success"
     check_requests: list[str] = []
     pr_head_reads = 0
     check_runs_path = f"/repos/o/r/commits/{pr_head}/check-runs?per_page=100"
@@ -849,15 +853,10 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
             return {"state": "closed"}, {}
         if path == check_runs_path:
             check_requests.append(path)
-            return {
-                "check_runs": [
-                    {"name": "summary", "conclusion": "success"},
-                    {"name": "python ci / lint-ruff", "conclusion": "success"},
-                ]
-            }, {}
+            return {"check_runs": [{"name": "python ci / lint-ruff", "conclusion": "success"}]}, {}
         if path == status_path:
             check_requests.append(path)
-            return {"statuses": []}, {}
+            return {"statuses": [{"context": "summary", "state": summary_state}]}, {}
         raise AssertionError(f"unexpected path: {path}")
 
     with (
@@ -865,21 +864,21 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         patch.object(readiness, "iter_issue_comments", return_value=iter([])),
     ):
         code = readiness._main(["--repo", "o/r", "--evidence", "--json"])
-    assert code == (0 if acceptance_expected else 1)
     payload = json.loads(capsys.readouterr().out)
     assert payload["ready_for_gate_evidence"] is True
     assert payload["qualifying_gate_run_id"] == 77
     assert payload["gate_runs"][0]["head_sha"] == sync_head
     assert payload["acceptance_met"] is acceptance_expected
+    assert code == (0 if acceptance_expected else 1)
     assert payload["pr_head_sha"] == pr_head
-    assert payload["pr_head_matches_sync_head"] is acceptance_expected
+    assert payload["pr_head_matches_sync_head"] is heads_match
     assert payload["summary_check_pass"] is acceptance_expected
-    assert payload["lint_ruff_check_pass"] is acceptance_expected
+    assert payload["lint_ruff_check_pass"] is heads_match
     assert payload["pr_check_conclusions"] == (
-        {"summary": "success", "python ci / lint-ruff": "success"} if acceptance_expected else {}
+        {"summary": summary_state, "python ci / lint-ruff": "success"} if heads_match else {}
     )
     assert pr_head_reads == 1
-    assert check_requests == ([check_runs_path, status_path] if acceptance_expected else [])
+    assert check_requests == ([check_runs_path, status_path] if heads_match else [])
 
 
 def test_evidence_report_rejects_mismatched_pr_head_sha() -> None:
