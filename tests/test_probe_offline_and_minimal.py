@@ -504,15 +504,24 @@ assert probe.build_probe(False) == submodule.build_probe(False)
 
 def test_probe_package_export_survives_submodule_first_import() -> None:
     script = """
+import sys
+from importlib import import_module
+
 from deliverable_render.probe.build_probe import build_probe as direct_build_probe
 
 import deliverable_render.probe as probe
 from deliverable_render.probe import build_probe as package_build_probe
 
+module_name = "deliverable_render.probe.build_probe"
+submodule = import_module(module_name)
+assert submodule is sys.modules[module_name]
+assert submodule.build_probe is direct_build_probe
 assert callable(package_build_probe), "the submodule import replaced the package function"
 assert probe.build_probe is package_build_probe
 assert package_build_probe() == direct_build_probe()
-assert package_build_probe(False) == direct_build_probe(False)
+assert package_build_probe(include_pyodide_stage=False) == direct_build_probe(
+    include_pyodide_stage=False
+)
 """
     proc = subprocess.run(
         [sys.executable, "-c", script],
@@ -533,7 +542,7 @@ def test_probe_package_preserves_ordinary_attribute_assignments(
     monkeypatch.setattr(probe, "module_alias", submodule, raising=False)
     assert vars(probe)["module_alias"] is submodule
     monkeypatch.setattr(probe, "build_probe", same_name_module)
-    assert probe.build_probe is same_name_module
+    assert vars(probe)["build_probe"] is same_name_module
 
 
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
