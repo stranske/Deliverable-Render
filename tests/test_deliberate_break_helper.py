@@ -812,6 +812,23 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
     assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
 
 
+def test_text_mutation_falls_back_to_script_outside_src() -> None:
+    body = """\
+## Tasks
+- Update `scripts/check_deliberate_break.py`.
+
+## Acceptance Criteria
+- Named test: `tests/test_helper.py::test_selected_source`.
+- Deliberate-break → revert: drop `selected_source` from the text.
+  Confirm `test_selected_source` fails, then revert.
+"""
+    spec = parse_deliberate_break_spec(body)
+
+    assert spec is not None
+    assert spec.test_id == "tests/test_helper.py::test_selected_source"
+    assert spec.break_file == "scripts/check_deliberate_break.py"
+
+
 def test_fallback_named_test_line_skips_passing_control_listed_first() -> None:
     section = """\
 - Named test: `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`.
