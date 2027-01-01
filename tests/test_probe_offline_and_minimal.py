@@ -473,7 +473,7 @@ assert first == second
     assert proc.returncode == 0, proc.stderr
 
 
-@pytest.mark.parametrize("first_use", ["package_call", "direct_call"])
+@pytest.mark.parametrize("first_use", ["package_call", "direct_call", "module_import"])
 def test_probe_package_export_survives_package_first_import(first_use: str) -> None:
     script = """
 import sys
@@ -484,7 +484,13 @@ from deliverable_render.probe import build_probe as package_build_probe
 
 module_name = "deliverable_render.probe.build_probe"
 assert module_name not in sys.modules
-if sys.argv[1] == "direct_call":
+if sys.argv[1] == "module_import":
+    import_module(module_name)
+    from deliverable_render.probe import build_probe as package_build_probe_after_import
+
+    assert package_build_probe_after_import is package_build_probe
+    first = package_build_probe_after_import()
+elif sys.argv[1] == "direct_call":
     from deliverable_render.probe.build_probe import build_probe as direct_build_probe
 
     first = direct_build_probe()
