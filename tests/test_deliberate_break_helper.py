@@ -867,6 +867,29 @@ def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -
     assert spec.break_file == "scripts/check_deliberate_break.py"
 
 
+@pytest.mark.parametrize(
+    "ignored_reference",
+    [
+        pytest.param("/workspace/metric_facts.py:42", id="absolute-path"),
+        pytest.param("../metric_facts.py:42", id="parent-path"),
+        pytest.param(r"src/subdir\..\metric_facts.py:42", id="backslash-parent"),
+    ],
+)
+def test_text_mutation_prefers_repo_relative_revert_target(ignored_reference: str) -> None:
+    body = f"""\
+## Tasks
+- Build the text in `src/metric_facts.py`.
+
+## Acceptance Criteria
+- Named test: `tests/test_helper.py::test_selected_source`.
+- Deliberate-break: drop `selected_source` from the text, revert `{ignored_reference}`, then revert `scripts/check_deliberate_break.py:24` and confirm `test_selected_source` fails.
+"""
+    spec = parse_deliberate_break_spec(body)
+
+    assert spec is not None
+    assert spec.break_file == "scripts/check_deliberate_break.py"
+
+
 def test_fallback_named_test_line_skips_passing_control_listed_first() -> None:
     section = """\
 - Named test: `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`.

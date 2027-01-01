@@ -27,10 +27,10 @@ index df7dd8b..0db5046 100644
      for text in (named_line, markdown):
 diff --git a/tests/test_deliberate_break_helper.py b/tests/test_deliberate_break_helper.py
 new file mode 100644
-index 0000000..5f7b9e6
+index 0000000..e9fdbd5
 --- /dev/null
 +++ b/tests/test_deliberate_break_helper.py
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,120 @@
 +"""Regression tests for deliberate-break target selection in shared automation."""
 +
 +import subprocess
@@ -38,7 +38,6 @@ index 0000000..5f7b9e6
 +from pathlib import Path
 +
 +import pytest
-+
 +from scripts.check_deliberate_break import parse_deliberate_break_spec
 +
 +
@@ -129,3 +128,26 @@ index 0000000..5f7b9e6
 +
 +    assert spec is not None
 +    assert spec.break_file == expected
++
++
++@pytest.mark.parametrize(
++    "ignored_reference",
++    [
++        pytest.param("/workspace/metric_facts.py:42", id="absolute-path"),
++        pytest.param("../metric_facts.py:42", id="parent-path"),
++        pytest.param(r"src/subdir\..\metric_facts.py:42", id="backslash-parent"),
++    ],
++)
++def test_text_mutation_prefers_repo_relative_revert_target(ignored_reference: str) -> None:
++    body = f"""\
++## Tasks
++- Build the text in `src/metric_facts.py`.
++
++## Acceptance Criteria
++- Named test: `tests/test_helper.py::test_selected_source`.
++- Deliberate-break: drop `selected_source` from the text, revert `{ignored_reference}`, then revert `scripts/check_deliberate_break.py:24` and confirm `test_selected_source` fails.
++"""
++    spec = parse_deliberate_break_spec(body)
++
++    assert spec is not None
++    assert spec.break_file == "scripts/check_deliberate_break.py"
