@@ -775,6 +775,10 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
             "Task: ` src/deliverable_render/store/metric_facts.py:139-140 ` reads fields.",
             "src/deliverable_render/store/metric_facts.py",
         ),
+        (
+            "Task: `src/deliverable_render/store/metric_facts.py:` reads fields.",
+            "src/deliverable_render/store/metric_facts.py",
+        ),
         ("", "src/deliverable_render/store/communication.py"),
         (
             "Task: `src/../metric_facts.py:139-140` is outside the source tree.",
@@ -788,6 +792,7 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
     ids=[
         "prefer-metric-facts",
         "padded-source-path",
+        "source-path-ending-in-colon",
         "first-source-path",
         "parent-path",
         "prose-label",
