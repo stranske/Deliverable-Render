@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -102,31 +104,59 @@ def test_sync_core_unattributed_detects_matching_comment() -> None:
     assert found is True
 
 
-def test_sync_core_ignores_stale_gate_summary_for_same_pr() -> None:
+@pytest.mark.parametrize(
+    "prior_gate_message, handoff_message, has_finding",
+    [
+        pytest.param("Unattributed summary finding.", None, False, id="gate-summary"),
+        pytest.param(
+            "Unattributed summary finding.",
+            "The finding has cleared.",
+            False,
+            id="sync-core-cleared",
+        ),
+        pytest.param(
+            "Unattributed summary finding.",
+            "Retrying classification.",
+            True,
+            id="sync-core-no-finding-status",
+        ),
+        pytest.param(
+            "All checks green.",
+            "Reopened because the finding is still present.",
+            True,
+            id="sync-core-edited-reopen",
+        ),
+    ],
+)
+def test_sync_core_uses_latest_applicable_finding(
+    prior_gate_message: str, handoff_message: str | None, has_finding: bool
+) -> None:
     head = "abcdef1234567890deadbeefcafebabe"
-    comments = [
-        {
-            "body": (
-                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
-                "unattributed summary finding on gate"
-            ),
-            "updated_at": "2026-01-01T00:00:00Z",
-        },
-        {
-            "body": (
-                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
-                "## Automated Status Summary\nAll checks green."
-            ),
-            "updated_at": "2026-01-02T00:00:00Z",
-        },
-    ]
+    latest_body = (
+        f"{handoff_message}\n<!-- sync-core/v1: handoff -->"
+        if handoff_message is not None
+        else f"<!-- gate-summary: pr=196 head={head[:12]} -->\nAll checks green."
+    )
+    prior_summary = {
+        "body": f"<!-- gate-summary: pr=196 head={head[:12]} -->\n{prior_gate_message}",
+        "created_at": "2026-01-01T00:00:00Z",
+    }
+    latest_comment = {
+        "body": latest_body,
+        "created_at": "2026-01-02T00:00:00Z",
+    }
+    comments = [prior_summary, latest_comment]
+    if handoff_message is not None:
+        # The API lists comments by creation time even when an older comment was edited later.
+        latest_comment["created_at"] = "2025-12-31T00:00:00Z"
+        latest_comment["updated_at"] = "2026-01-02T00:00:00Z"
+        comments.reverse()
 
-    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
-        yield from comments
-
-    with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
-        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
-    assert found is False
+    with patch.object(readiness, "iter_issue_comments", return_value=iter(comments)):
+        found = readiness.sync_core_unattributed_summary_for_head(
+            "o/r", 196, head, comment_issue_number=197 if handoff_message is not None else None
+        )
+    assert found is has_finding
 
 
 def test_evidence_acceptance_not_met_when_readiness_blocks() -> None:
@@ -582,8 +612,11 @@ def test_pr_check_conclusions_merges_commit_status_context() -> None:
     assert conclusions["summary"] == "success"
 
 
-def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
+@pytest.mark.parametrize("pr_tracks_sync_head", [True, False], ids=["matching", "stale-pr"])
+def test_collect_evidence_wires_readiness_gate_runs_and_checks(pr_tracks_sync_head: bool) -> None:
     ready = _ready_readiness()
+    prior_head = "c" * 40
+    pr_head = ready.sync_head_sha if pr_tracks_sync_head else prior_head
 
     def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
         if path.endswith("/commits/sync%2Fworkflows-delivery"):
@@ -597,46 +630,101 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
         if "/actions/workflows/" in path:
             return {
                 "workflow_runs": [
+                    {"id": 76, "head_sha": prior_head, "conclusion": "success"},
                     {
                         "id": 77,
                         "head_sha": ready.sync_head_sha,
                         "conclusion": "success",
-                    }
+                    },
                 ]
             }, {}
-        if "/actions/runs/77/jobs" in path:
+        if "/actions/runs/76/jobs" in path or "/actions/runs/77/jobs" in path:
             return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if "/pulls/196" in path:
-            return {"head": {"sha": ready.sync_head_sha}}, {}
+            return {"head": {"sha": pr_head}}, {}
         if path.endswith("/issues/197"):
             return {"state": "closed"}, {}
-        if "/check-runs" in path:
+        if path.endswith(f"/commits/{pr_head}/check-runs?per_page=100"):
             return {
                 "check_runs": [
                     {"name": "summary", "conclusion": "success"},
                     {"name": "python ci / lint-ruff", "conclusion": "success"},
                 ]
             }, {}
-        if path.endswith("/status"):
+        if path.endswith(f"/commits/{pr_head}/status"):
             return {"statuses": []}, {}
         raise AssertionError(path)
 
-    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
-        return iter([])
-
     with (
         patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
-        patch.object(readiness, "iter_issue_comments", side_effect=fake_iter),
+        patch.object(readiness, "iter_issue_comments", return_value=iter([])),
     ):
         evidence = readiness.collect_evidence(repo="o/r", token="t")
     assert evidence.readiness.ready_for_gate_evidence is True
-    assert evidence.summary_check_pass is True
-    assert evidence.lint_ruff_check_pass is True
     assert evidence.qualifying_gate_run is not None
-    assert evidence.acceptance_met is True
+    assert evidence.qualifying_gate_run.run_id == 77
+    assert evidence.acceptance_met is pr_tracks_sync_head
+    assert evidence.summary_check_pass is pr_tracks_sync_head
+    assert evidence.lint_ruff_check_pass is pr_tracks_sync_head
 
 
-def test_collect_evidence_scans_followup_issue_when_open() -> None:
+@pytest.mark.parametrize(
+    "comment_body, blocks_acceptance",
+    [
+        pytest.param(
+            "<!-- gate-summary: pr=196 head={short_head} -->\nUnattributed summary finding.",
+            True,
+            id="gate-summary",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=196 head={head} -->\n"
+            "Reopened because `summary` is still present.",
+            True,
+            id="sync-core-reopen",
+        ),
+        pytest.param(
+            "Reopened because the finding is still present.\n"
+            "<!-- sync-core/v1: handoff fp=abc123 -->",
+            True,
+            id="sync-core-issue-level-reopen",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1: handoff-->\nReopened because the finding is still present.",
+            True,
+            id="sync-core-marker-only-reopen",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=196 head=deadcafe1234 -->\n"
+            "Reopened because the finding is still present.",
+            False,
+            id="sync-core-stale-head",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=999 head={head} -->\n"
+            "Reopened because the finding is still present.",
+            False,
+            id="sync-core-other-pr",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=196 head={head} -->\nThe finding has cleared.",
+            False,
+            id="sync-core-cleared",
+        ),
+        pytest.param(
+            "Reopened because the finding is still present.",
+            False,
+            id="unmarked-comment",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff-classification/v1 -->\nThe finding is still present.",
+            False,
+            id="sync-core-classification-comment",
+        ),
+    ],
+)
+def test_collect_evidence_scans_followup_issue_when_open(
+    comment_body: str, blocks_acceptance: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
     ready = _ready_readiness()
     head = ready.sync_head_sha
 
@@ -650,9 +738,48 @@ def test_collect_evidence_scans_followup_issue_when_open() -> None:
 
             return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
         if "/actions/workflows/" in path:
-            return {"workflow_runs": []}, {}
+            return {"workflow_runs": [{"id": 77, "head_sha": head, "conclusion": "success"}]}, {}
+        if "/actions/runs/77/jobs" in path:
+            return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if path.endswith("/issues/197"):
             return {"state": "open"}, {}
+        if path.endswith("/issues/196/comments?per_page=100"):
+            return [], {}
+        if path.endswith("/issues/197/comments?per_page=100"):
+            return [
+                {
+                    "body": f"<!-- gate-summary: pr=196 head={head[:12]} -->\nAll checks green.",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                },
+                {
+                    "body": "The finding has cleared.\n<!-- sync-core/v1: handoff fp=abc123 -->",
+                    "updated_at": "2026-01-01T01:00:00Z",
+                },
+            ], {
+                "link": '<https://api.github.com/repos/o/r/issues/197/comments?per_page=100&page=2>; rel="next"'
+            }
+        if path.endswith("/issues/197/comments?per_page=100&page=2"):
+            stale_head = head[:12] + "c" * 28
+            return [
+                {
+                    "body": comment_body.format(head=head, short_head=head[:12]),
+                    "created_at": "2026-01-02T00:00:00Z",
+                },
+                {
+                    "body": (
+                        f"<!-- sync-core/v1 handoff pr=196 head={stale_head} -->\n"
+                        "The finding has cleared."
+                    ),
+                    "updated_at": "2026-01-03T00:00:00Z",
+                },
+                {
+                    "body": (
+                        "Rechecking the finding after the latest Gate run.\n"
+                        "<!-- sync-core/v1: handoff -->"
+                    ),
+                    "updated_at": "2026-01-04T00:00:00Z",
+                },
+            ], {}
         if "/pulls/196" in path:
             return {"head": {"sha": head}}, {}
         if "/check-runs" in path:
@@ -666,31 +793,88 @@ def test_collect_evidence_scans_followup_issue_when_open() -> None:
             return {"statuses": []}, {}
         raise AssertionError(path)
 
-    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
-        if issue_number == 196:
-            return iter([])
-        if issue_number == 197:
-            return iter(
-                [
-                    {
-                        "body": (
-                            f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
-                            "unattributed summary finding on gate"
-                        ),
-                        "updated_at": "2026-01-02T00:00:00Z",
-                    }
-                ]
-            )
-        raise AssertionError(issue_number)
+    with patch.object(readiness, "_request_json_with_headers", side_effect=fake_request):
+        code = readiness._main(["--repo", "o/r", "--evidence", "--json"])
+    evidence = json.loads(capsys.readouterr().out)
+    assert evidence["ready_for_gate_evidence"] is True
+    assert evidence["qualifying_gate_run_id"] == 77
+    assert evidence["pr_head_matches_sync_head"] is True
+    assert evidence["summary_check_pass"] is True
+    assert evidence["lint_ruff_check_pass"] is True
+    assert evidence["sync_core_unattributed_summary_for_head"] is False
+    assert evidence["acceptance_met"] is (not blocks_acceptance)
+    assert code == (1 if blocks_acceptance else 0)
+    assert evidence["followup_issue_number"] == 197
+    assert evidence["followup_issue_unattributed_summary_for_head"] is blocks_acceptance
+
+
+REOPEN_HANDOFF_HEAD = "7b4343b458da6921eb4a0200628d218fe0f6e1a8"
+
+
+@pytest.mark.parametrize(
+    "repo, pr_number, head, acceptance_met",
+    [
+        pytest.param(
+            "stranske/Deliverable-Render",
+            196,
+            REOPEN_HANDOFF_HEAD,
+            False,
+            id="matching-head",
+        ),
+        pytest.param("stranske/Deliverable-Render", 196, "a" * 40, True, id="stale-head"),
+        pytest.param(
+            "stranske/Deliverable-Render",
+            198,
+            REOPEN_HANDOFF_HEAD,
+            True,
+            id="other-pr",
+        ),
+        pytest.param("o/r", 196, REOPEN_HANDOFF_HEAD, True, id="other-repo"),
+    ],
+)
+def test_collect_evidence_scopes_real_followup_reopen(
+    repo: str, pr_number: int, head: str, acceptance_met: bool
+) -> None:
+    # https://github.com/stranske/Deliverable-Render/issues/197#issuecomment-7544824455
+    comment = {
+        "body": (
+            "<!-- sync-core/v1 handoff fp=17cd5ac7f7d9ab56 -->\n"
+            "Reopened: this issue was closed as completed, but the same finding is still present on "
+            "stranske/Deliverable-Render#196 head `7b4343b458da` (round 20261209T081558Z). "
+            "Failing check/thread: https://github.com/stranske/Deliverable-Render/actions/runs/48235540260/job/148073241650"
+        ),
+        "created_at": "2026-12-09T08:16:34Z",
+    }
+
+    def fake_comments(
+        repo: str, issue_number: int, *, token: str | None = None
+    ) -> Iterator[dict[str, str]]:
+        return iter([comment] if issue_number == 197 else [])
 
     with (
-        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
-        patch.object(readiness, "iter_issue_comments", side_effect=fake_iter),
+        patch.object(
+            readiness,
+            "assess_readiness",
+            return_value=replace(_ready_readiness(), repo=repo, sync_head_sha=head),
+        ),
+        patch.object(
+            readiness,
+            "collect_gate_run_evidence",
+            return_value=(readiness.GateRunEvidence(77, head, "success", "success", True),),
+        ),
+        patch.object(readiness, "pr_head_sha", return_value=head),
+        patch.object(
+            readiness,
+            "commit_check_conclusions",
+            return_value={"summary": "success", "python ci / lint-ruff": "success"},
+        ),
+        patch.object(readiness, "issue_is_open", return_value=True),
+        patch.object(readiness, "iter_issue_comments", side_effect=fake_comments),
     ):
-        evidence = readiness.collect_evidence(repo="o/r", token="t")
-    assert evidence.followup_issue_number == 197
-    assert evidence.followup_issue_unattributed_summary_for_head is True
-    assert evidence.acceptance_met is False
+        evidence = readiness.collect_evidence(repo=repo, sync_pr_number=pr_number)
+
+    assert evidence.acceptance_met is acceptance_met
+    assert evidence.followup_issue_unattributed_summary_for_head is (not acceptance_met)
 
 
 def test_pyproject_missing_on_ref_returns_false() -> None:
@@ -733,21 +917,73 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
     assert code == 0
 
 
+@pytest.mark.parametrize(
+    "pr_head, summary_state, ruff_conclusion, sync_ruff_conclusion, ruff_via_status",
+    [
+        pytest.param("a" * 40, "success", "success", "success", False, id="matching-head"),
+        pytest.param(
+            "a" * 40,
+            "failure",
+            "success",
+            "success",
+            False,
+            id="matching-head-failed-summary-status",
+        ),
+        pytest.param(
+            "a" * 40, "success", "failure", "failure", False, id="matching-head-failed-ruff-check"
+        ),
+        pytest.param("c" * 40, "success", "success", "failure", False, id="different-prefix"),
+        pytest.param("a" * 12 + "c" * 28, "success", "success", "failure", False, id="same-prefix"),
+        pytest.param("c" * 40, "success", "success", None, False, id="green-pr-no-sync-checks"),
+        pytest.param(
+            "c" * 40, "success", "success", "success", False, id="different-heads-both-green"
+        ),
+        pytest.param(
+            "a" * 12 + "c" * 28,
+            "success",
+            "success",
+            "success",
+            True,
+            id="same-prefix-both-green",
+        ),
+        pytest.param("a" * 40, "success", "success", None, True, id="matching-head-green-statuses"),
+        pytest.param(
+            "c" * 40, "success", "success", None, True, id="different-head-green-statuses"
+        ),
+    ],
+)
 def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
+    pr_head: str,
+    summary_state: str,
+    ruff_conclusion: str,
+    sync_ruff_conclusion: str | None,
+    ruff_via_status: bool,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Issue #288 regression: PR checks from a different SHA must not certify sync head."""
+    """Green PR checks certify the sync head only when the full SHAs match."""
     import base64
 
     sync_head = "a" * 40
-    pr_head = "c" * 40
+    heads_match = pr_head == sync_head
+    summary_passes = heads_match and summary_state == "success"
+    ruff_passes = heads_match and ruff_conclusion == "success"
+    expected_acceptance = summary_passes and ruff_passes
+    check_requests: list[str] = []
+    pyproject_requests: list[str] = []
+    pr_head_reads = 0
+    pr_commit_path = f"/repos/o/r/commits/{pr_head}"
+    sync_commit_path = f"/repos/o/r/commits/{sync_head}"
+    check_runs_path = f"{pr_commit_path}/check-runs?per_page=100"
+    status_path = f"{pr_commit_path}/status"
 
     def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
+        nonlocal pr_head_reads
         if path.endswith("/commits/sync%2Fworkflows-delivery"):
             return {"sha": sync_head}, {}
         if "/compare/" in path:
             return {"status": "ahead"}, {}
         if "pyproject.toml" in path:
+            pyproject_requests.append(path)
             return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
         if "/actions/workflows/" in path:
             return {
@@ -762,40 +998,47 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         if "/actions/runs/77/jobs" in path:
             return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if "/pulls/196" in path:
+            pr_head_reads += 1
             return {"head": {"sha": pr_head}}, {}
         if path.endswith("/issues/197"):
             return {"state": "closed"}, {}
-        if path.startswith(f"/repos/o/r/commits/{pr_head}/check-runs"):
-            return {
-                "check_runs": [
-                    {"name": "summary", "conclusion": "success"},
-                    {"name": "python ci / lint-ruff", "conclusion": "success"},
-                ]
-            }, {}
-        if path.endswith(f"/commits/{pr_head}/status"):
-            return {"statuses": []}, {}
+        if path in (check_runs_path, f"{sync_commit_path}/check-runs?per_page=100"):
+            check_requests.append(path)
+            conclusion = ruff_conclusion if path == check_runs_path else sync_ruff_conclusion
+            if conclusion is None or (path == check_runs_path and ruff_via_status):
+                return {"check_runs": []}, {}
+            return {"check_runs": [{"name": "python ci / lint-ruff", "conclusion": conclusion}]}, {}
+        if path in (status_path, f"{sync_commit_path}/status"):
+            check_requests.append(path)
+            if path != status_path and sync_ruff_conclusion is None:
+                return {"statuses": []}, {}
+            statuses = [{"context": "summary", "state": summary_state}]
+            if path == status_path and ruff_via_status:
+                statuses.append({"context": "python ci / lint-ruff", "state": ruff_conclusion})
+            return {"statuses": statuses}, {}
         raise AssertionError(f"unexpected path: {path}")
 
     with (
         patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
         patch.object(readiness, "iter_issue_comments", return_value=iter([])),
     ):
-        evidence = readiness.collect_evidence(repo="o/r", token="t")
-    assert evidence.acceptance_met is False
-    assert evidence.summary_check_pass is False
-    assert evidence.lint_ruff_check_pass is False
-    assert evidence.pr_check_conclusions == {}
-
-    with (
-        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
-        patch.object(readiness, "iter_issue_comments", return_value=iter([])),
-    ):
         code = readiness._main(["--repo", "o/r", "--evidence", "--json"])
-    assert code == 1
     payload = json.loads(capsys.readouterr().out)
-    assert payload["acceptance_met"] is False
-    assert payload["summary_check_pass"] is False
-    assert payload["lint_ruff_check_pass"] is False
+    assert payload["ready_for_gate_evidence"] is True
+    assert payload["qualifying_gate_run_id"] == 77
+    assert payload["gate_runs"][0]["head_sha"] == sync_head
+    assert payload["acceptance_met"] is expected_acceptance
+    assert code == (0 if expected_acceptance else 1)
+    assert payload["pr_head_sha"] == pr_head
+    assert payload["pr_head_matches_sync_head"] is heads_match
+    assert payload["summary_check_pass"] is summary_passes
+    assert payload["lint_ruff_check_pass"] is ruff_passes
+    assert payload["pr_check_conclusions"] == (
+        {"summary": summary_state, "python ci / lint-ruff": ruff_conclusion} if heads_match else {}
+    )
+    assert pr_head_reads == 1
+    assert pyproject_requests == [f"/repos/o/r/contents/pyproject.toml?ref={sync_head}"]
+    assert check_requests == ([check_runs_path, status_path] if heads_match else [])
 
 
 def test_evidence_report_rejects_mismatched_pr_head_sha() -> None:

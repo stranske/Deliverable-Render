@@ -20,6 +20,16 @@ GATE_SUMMARY_MARKER_RE = re.compile(
     r"<!--\s*gate-summary:\s*pr=(\d+)\s+head=([0-9a-f]{12})\s*-->",
     re.IGNORECASE,
 )
+SYNC_CORE_HANDOFF_MARKER_RE = re.compile(r"<!--\s*sync-core/v1:?\s+handoff(?=\s|-->)([^>]*)-->")
+SYNC_CORE_HANDOFF_SCOPE_RE = re.compile(
+    r"(?<![\w./-])(?P<repo>[\w.-]+/[\w.-]+)#(?P<pr>\d+)\s+head\s+`(?P<head>[0-9a-f]{12,40})`",
+    re.IGNORECASE,
+)
+SYNC_CORE_FINDING_RE = re.compile(
+    r"(?:\bfinding\b|`summary`)\s+(?:(?P<present>(?:is\s+)?still\s+present)"
+    r"|has\s+cleared|is\s+no\s+longer\s+present)\b",
+    re.IGNORECASE,
+)
 
 GITHUB_API = "https://api.github.com"
 DEFAULT_REPO = "stranske/Deliverable-Render"
@@ -401,6 +411,35 @@ def iter_issue_comments(
         path = _next_link_path(headers.get("link"))
 
 
+def _followup_handoff_finding(body: str, repo: str, pr_number: int, head_sha: str) -> bool | None:
+    marker = SYNC_CORE_HANDOFF_MARKER_RE.search(body)
+    if marker is None:
+        return None
+    fields = marker.group(1)
+    prose = SYNC_CORE_HANDOFF_MARKER_RE.sub("", body)
+    scope = SYNC_CORE_HANDOFF_SCOPE_RE.search(prose)
+    pr = re.search(r"\bpr=(\S*)", fields)
+    head = re.search(r"\bhead=(\S*)", fields)
+    if pr is not None and pr.group(1) != str(pr_number):
+        return None
+    if (
+        pr is None
+        and scope is not None
+        and (scope["repo"].lower() != repo.lower() or scope["pr"] != str(pr_number))
+    ):
+        return None
+    scoped_sha = head.group(1) if head is not None else None
+    if scoped_sha is None and scope is not None:
+        scoped_sha = scope["head"]
+    if scoped_sha is not None:
+        marked_sha = scoped_sha.lower()
+        if len(marked_sha) < 12 or not head_sha.lower().startswith(marked_sha):
+            return None
+    # An unscoped handoff applies to the finding tracked by the open follow-up issue.
+    finding = SYNC_CORE_FINDING_RE.search(prose)
+    return None if finding is None else finding.group("present") is not None
+
+
 def sync_core_unattributed_summary_for_head(
     repo: str,
     pr_number: int,
@@ -409,28 +448,30 @@ def sync_core_unattributed_summary_for_head(
     token: str | None = None,
     comment_issue_number: int | None = None,
 ) -> bool:
-    """Return True when the latest gate-summary comment on an issue reports unattributed summary."""
+    """Check the latest applicable Gate summary or follow-up handoff for a finding."""
     issue_number = pr_number if comment_issue_number is None else comment_issue_number
     head_prefix = head_sha[:12].lower()
-    gate_summary_comments: list[tuple[str, str]] = []
+    findings: list[tuple[str, bool]] = []
     for comment in iter_issue_comments(repo, issue_number, token=token):
         body = comment.get("body")
         if not isinstance(body, str):
             continue
         match = GATE_SUMMARY_MARKER_RE.search(body)
-        if match is None:
-            continue
-        if int(match.group(1)) != pr_number:
-            continue
-        if match.group(2).lower() != head_prefix:
+        if match is not None:
+            if int(match.group(1)) != pr_number or match.group(2).lower() != head_prefix:
+                continue
+            message = body.lower()
+            finding = "unattributed" in message and "summary" in message
+        elif issue_number != pr_number:
+            handoff_finding = _followup_handoff_finding(body, repo, pr_number, head_sha)
+            if handoff_finding is None:
+                continue
+            finding = handoff_finding
+        else:
             continue
         updated = comment.get("updated_at") or comment.get("created_at") or ""
-        gate_summary_comments.append((str(updated), body))
-    if not gate_summary_comments:
-        return False
-    gate_summary_comments.sort(key=lambda item: item[0], reverse=True)
-    latest = gate_summary_comments[0][1].lower()
-    return "unattributed" in latest and "summary" in latest
+        findings.append((str(updated), finding))
+    return max(findings, key=lambda item: item[0], default=("", False))[1]
 
 
 def collect_gate_run_evidence(
@@ -572,7 +613,7 @@ def _main(argv: list[str] | None = None) -> int:
         "--followup-issue",
         type=int,
         default=DEFAULT_FOLLOWUP_ISSUE_NUMBER,
-        help="When open, also scan this issue's comments for gate-summary findings (issue #203).",
+        help="When open, scan this issue for Gate summaries and sync-core handoff findings.",
     )
     parser.add_argument(
         "--evidence",
