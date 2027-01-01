@@ -537,16 +537,20 @@ def test_probe_package_preserves_ordinary_attribute_assignments(
 
 
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
-    out = tmp_path / "probe.html"
-    module = ["-W", "error::RuntimeWarning", "-m", "deliverable_render.probe.build_probe"]
+    def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+        proc = subprocess.run(
+            [sys.executable, "-m", "deliverable_render.probe.build_probe", *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**_PROBE_CLI_ENV, "PYTHONWARNINGS": "default"},
+        )
+        assert "RuntimeWarning" not in proc.stderr, proc.stderr
+        return proc
 
-    proc = subprocess.run(
-        [sys.executable, *module, "--out", str(out)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_PROBE_CLI_ENV,
-    )
+    out = tmp_path / "probe.html"
+    proc = run_cli("--out", out.name)
     assert proc.returncode == 0, proc.stderr
     written = out.read_bytes()
     assert written == build_probe().encode("utf-8")
@@ -554,36 +558,18 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     assert b"Run probe" in written
 
     no_pyodide = tmp_path / "probe-no-pyodide.html"
-    proc_no_pyodide = subprocess.run(
-        [sys.executable, *module, "--no-pyodide", "--out", str(no_pyodide)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_PROBE_CLI_ENV,
-    )
+    proc_no_pyodide = run_cli("--no-pyodide", "--out", no_pyodide.name)
     assert proc_no_pyodide.returncode == 0, proc_no_pyodide.stderr
     assert no_pyodide.read_bytes() == build_probe(include_pyodide_stage=False).encode("utf-8")
 
     sentinel = b"existing output\r\n"
     out.write_bytes(sentinel)
 
-    proc_overwrite = subprocess.run(
-        [sys.executable, *module, "--out", str(out)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_PROBE_CLI_ENV,
-    )
+    proc_overwrite = run_cli("--out", out.name)
     assert proc_overwrite.returncode == 2
     assert "already exists" in proc_overwrite.stderr
     assert out.read_bytes() == sentinel
 
-    proc_force = subprocess.run(
-        [sys.executable, *module, "--force", "--out", str(out)],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=_PROBE_CLI_ENV,
-    )
+    proc_force = run_cli("--force", "--out", out.name)
     assert proc_force.returncode == 0, proc_force.stderr
     assert out.read_bytes() == written
