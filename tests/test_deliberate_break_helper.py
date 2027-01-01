@@ -749,14 +749,28 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
     assert "test_real_document_metrics_link_every_return_page" not in picked
 
 
-def test_fallback_marker_links_deliberate_break_to_confirm_named_test() -> None:
-    markdown = """\
+@pytest.mark.parametrize(
+    ("additional_task", "expected_break_file"),
+    [
+        (
+            "Task: `src/deliverable_render/store/metric_facts.py:139-140` reads fields.",
+            "src/deliverable_render/store/metric_facts.py",
+        ),
+        ("", "src/deliverable_render/store/communication.py"),
+    ],
+    ids=["prefer-metric-facts", "first-source-path"],
+)
+def test_fallback_marker_links_deliberate_break_to_confirm_named_test(
+    additional_task: str, expected_break_file: str
+) -> None:
+    markdown = f"""\
 ## Acceptance Criteria
 - Named test: `tests/store/test_join_trend_metrics_real_documents.py::test_real_document_metrics_link_every_return_page` passes.
 - Named test: a new `tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window`.
 - Deliberate-break → revert: drop `return_basis` from the text. Confirm `test_metric_text_names_basis_currency_and_window` fails, then revert.
 
-Task: `src/deliverable_render/store/metric_facts.py:139-140` reads fields.
+Task: `src/deliverable_render/store/communication.py:120` prepares the output.
+{additional_task}
 """
     section = markdown.split("## Acceptance Criteria", 1)[1]
     spec = _fallback_marker(section, markdown)
@@ -764,7 +778,7 @@ Task: `src/deliverable_render/store/metric_facts.py:139-140` reads fields.
     assert spec.test_id == (
         "tests/store/test_metric_facts.py::test_metric_text_names_basis_currency_and_window"
     )
-    assert spec.break_file == "src/deliverable_render/store/metric_facts.py"
+    assert spec.break_file == expected_break_file
 
 
 def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -> None:
