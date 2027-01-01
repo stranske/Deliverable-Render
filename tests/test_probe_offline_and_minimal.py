@@ -429,6 +429,43 @@ def test_operator_instructions_present() -> None:
     assert "Local-file link check target." in html
 
 
+def test_probe_package_export_survives_repeated_calls() -> None:
+    script = """
+import deliverable_render.probe as probe
+
+first = probe.build_probe()
+second = probe.build_probe()
+assert first == second
+assert callable(probe.build_probe)
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_probe_submodule_function_survives_repeated_calls() -> None:
+    script = """
+from deliverable_render.probe.build_probe import build_probe
+
+first = build_probe()
+second = build_probe()
+assert first == second
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 @pytest.mark.parametrize("first_use", ["package_call", "submodule_import"])
 def test_probe_package_export_survives_package_first_import(first_use: str) -> None:
     script = """
