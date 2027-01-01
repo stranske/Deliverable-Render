@@ -54,10 +54,10 @@ index df7dd8b..0db5046 100644
      for text in (named_line, markdown):
 diff --git a/tests/test_deliberate_break_helper.py b/tests/test_deliberate_break_helper.py
 new file mode 100644
-index 0000000..bdb4c5f
+index 0000000..ffb9aec
 --- /dev/null
 +++ b/tests/test_deliberate_break_helper.py
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,125 @@
 +"""Regression tests for deliberate-break target selection in shared automation."""
 +
 +import subprocess
@@ -104,6 +104,9 @@ index 0000000..bdb4c5f
 +        pytest.param("The change is scoped to the helper.", id="no-src-reference"),
 +        pytest.param("An example uses `/workspace/metric_facts.py:42`.", id="absolute-path"),
 +        pytest.param("A prose label refers to `src/metric facts.py:42`.", id="prose-label"),
++        pytest.param(
++            "A prose location refers to `src/metric_facts.py: line 42`.", id="prose-location"
++        ),
 +        pytest.param("An example uses `src/../metric_facts.py:42`.", id="parent-path"),
 +        pytest.param(r"An example uses `src/pkg\..\metric_facts.py:42`.", id="backslash-parent"),
 +    ],
@@ -162,6 +165,7 @@ index 0000000..bdb4c5f
 +    "ignored_reference",
 +    [
 +        pytest.param("/workspace/metric_facts.py:42", id="absolute-path"),
++        pytest.param(r"\\server\share\metric_facts.py:42", id="network-path"),
 +        pytest.param("../metric_facts.py:42", id="parent-path"),
 +        pytest.param(r"src/subdir\..\metric_facts.py:42", id="backslash-parent"),
 +    ],

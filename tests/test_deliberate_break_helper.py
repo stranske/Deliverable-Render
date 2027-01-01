@@ -850,6 +850,9 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
         pytest.param("The change is scoped to the helper.", id="no-src-reference"),
         pytest.param("An example uses `/workspace/metric_facts.py:42`.", id="absolute-path"),
         pytest.param("A prose label refers to `src/metric facts.py:42`.", id="prose-label"),
+        pytest.param(
+            "A prose location refers to `src/metric_facts.py: line 42`.", id="prose-location"
+        ),
         pytest.param("An example uses `src/../metric_facts.py:42`.", id="parent-path"),
         pytest.param(r"An example uses `src/pkg\..\metric_facts.py:42`.", id="backslash-parent"),
     ],
@@ -876,6 +879,7 @@ def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -
     "ignored_reference",
     [
         pytest.param("/workspace/metric_facts.py:42", id="absolute-path"),
+        pytest.param(r"\\server\share\metric_facts.py:42", id="network-path"),
         pytest.param("../metric_facts.py:42", id="parent-path"),
         pytest.param(r"src/subdir\..\metric_facts.py:42", id="backslash-parent"),
     ],
