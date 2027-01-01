@@ -79,11 +79,17 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
 
 @pytest.mark.parametrize(
     "mypy_options",
-    [("--config-file", "pyproject.toml"), ("--config-file=", "--strict")],
-    ids=["consumer-config", "standalone"],
+    [
+        ("--config-file", "pyproject.toml"),
+        ("--config-file=", "--strict"),
+        ("--config-file=", "--warn-return-any"),
+    ],
+    ids=["consumer-config", "standalone", "warn-return-any"],
 )
-def test_check_deliberate_break_script_is_mypy_clean(mypy_options: tuple[str, ...]) -> None:
-    """The synced helper must return typed paths even without consumer mypy settings."""
+def test_check_deliberate_break_script_is_mypy_clean(
+    mypy_options: tuple[str, ...], tmp_path: Path
+) -> None:
+    """Sync PR #310 inferred Any for paths returned by _infer_break_file."""
 
     proc = subprocess.run(
         [
@@ -91,7 +97,8 @@ def test_check_deliberate_break_script_is_mypy_clean(mypy_options: tuple[str, ..
             "-m",
             "mypy",
             *mypy_options,
-            "--no-incremental",
+            "--cache-dir",
+            str(tmp_path / "mypy-cache"),
             "scripts/check_deliberate_break.py",
         ],
         cwd=Path(__file__).resolve().parents[1],
