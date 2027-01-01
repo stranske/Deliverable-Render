@@ -16,7 +16,11 @@ import deliverable_render.probe as probe
 from deliverable_render.probe.build_probe import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
-_PROBE_CLI_ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+_PROBE_SUBPROCESS_ENV = {
+    **os.environ,
+    "PYTHONPATH": str(ROOT / "src"),
+    "PYTHONOPTIMIZE": "",  # Keep the assertions in the import-order subprocesses enabled.
+}
 
 EXTERNAL_URL_RE = re.compile(
     r"""(?:src|href)\s*=\s*["'](?:https?:|//)[^"']+["']""",
@@ -446,7 +450,7 @@ assert callable(probe.build_probe)
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_CLI_ENV,
+        env=_PROBE_SUBPROCESS_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -464,7 +468,7 @@ assert first == second
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_CLI_ENV,
+        env=_PROBE_SUBPROCESS_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -503,7 +507,7 @@ assert package_build_probe_after(False) == direct_build_probe(False)
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_CLI_ENV,
+        env=_PROBE_SUBPROCESS_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -545,7 +549,7 @@ assert package_build_probe(include_pyodide_stage=False) == direct_build_probe(
         capture_output=True,
         text=True,
         check=False,
-        env=_PROBE_CLI_ENV,
+        env=_PROBE_SUBPROCESS_ENV,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -588,7 +592,7 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
             capture_output=True,
             text=True,
             check=False,
-            env={**_PROBE_CLI_ENV, "PYTHONWARNINGS": "default"},
+            env={**_PROBE_SUBPROCESS_ENV, "PYTHONWARNINGS": "default"},
         )
         assert "RuntimeWarning" not in proc.stderr, proc.stderr
         return proc
