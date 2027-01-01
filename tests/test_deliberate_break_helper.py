@@ -833,8 +833,12 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
 
 @pytest.mark.parametrize(
     "source_reference",
-    ["The change is scoped to the helper.", "A prose label refers to `src/metric facts.py:42`."],
-    ids=["no-src-reference", "prose-label"],
+    [
+        pytest.param("The change is scoped to the helper.", id="no-src-reference"),
+        pytest.param("A prose label refers to `src/metric facts.py:42`.", id="prose-label"),
+        pytest.param("An example uses `src/../metric_facts.py:42`.", id="parent-path"),
+        pytest.param(r"An example uses `src/pkg\..\metric_facts.py:42`.", id="backslash-parent"),
+    ],
 )
 def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -> None:
     body = f"""\
