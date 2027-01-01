@@ -714,6 +714,24 @@ def test_collect_evidence_scans_followup_issue_when_open(
             return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if path.endswith("/issues/197"):
             return {"state": "open"}, {}
+        if path.endswith("/issues/196/comments?per_page=100"):
+            return [], {}
+        if path.endswith("/issues/197/comments?per_page=100"):
+            return [
+                {
+                    "body": f"<!-- gate-summary: pr=196 head={head[:12]} -->\nAll checks green.",
+                    "updated_at": "2026-01-01T00:00:00Z",
+                }
+            ], {
+                "link": '<https://api.github.com/repos/o/r/issues/197/comments?per_page=100&page=2>; rel="next"'
+            }
+        if path.endswith("/issues/197/comments?per_page=100&page=2"):
+            return [
+                {
+                    "body": comment_body.format(head=head, short_head=head[:12]),
+                    "updated_at": "2026-01-02T00:00:00Z",
+                }
+            ], {}
         if "/pulls/196" in path:
             return {"head": {"sha": head}}, {}
         if "/check-runs" in path:
@@ -727,28 +745,14 @@ def test_collect_evidence_scans_followup_issue_when_open(
             return {"statuses": []}, {}
         raise AssertionError(path)
 
-    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
-        if issue_number == 196:
-            return iter([])
-        if issue_number == 197:
-            return iter(
-                [
-                    {
-                        "body": comment_body.format(head=head, short_head=head[:12]),
-                        "updated_at": "2026-01-02T00:00:00Z",
-                    }
-                ]
-            )
-        raise AssertionError(issue_number)
-
-    with (
-        patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
-        patch.object(readiness, "iter_issue_comments", side_effect=fake_iter),
-    ):
+    with patch.object(readiness, "_request_json_with_headers", side_effect=fake_request):
         evidence = readiness.collect_evidence(repo="o/r", token="t")
+    assert evidence.qualifying_gate_run is not None
+    assert evidence.summary_check_pass is True
+    assert evidence.lint_ruff_check_pass is True
+    assert evidence.acceptance_met is (not blocks_acceptance)
     assert evidence.followup_issue_number == 197
     assert evidence.followup_issue_unattributed_summary_for_head is blocks_acceptance
-    assert evidence.acceptance_met is (not blocks_acceptance)
 
 
 def test_pyproject_missing_on_ref_returns_false() -> None:
@@ -791,14 +795,20 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
     assert code == 0
 
 
+@pytest.mark.parametrize(
+    "pr_head",
+    [
+        pytest.param("c" * 40, id="different-prefix"),
+        pytest.param("a" * 12 + "c" * 28, id="same-prefix"),
+    ],
+)
 def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
-    capsys: pytest.CaptureFixture[str],
+    pr_head: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Issue #288 regression: PR checks from a different SHA must not certify sync head."""
     import base64
 
     sync_head = "a" * 40
-    pr_head = "c" * 40
 
     def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
         if path.endswith("/commits/sync%2Fworkflows-delivery"):
@@ -839,6 +849,9 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         patch.object(readiness, "iter_issue_comments", return_value=iter([])),
     ):
         evidence = readiness.collect_evidence(repo="o/r", token="t")
+    assert evidence.readiness.ready_for_gate_evidence is True
+    assert evidence.qualifying_gate_run is not None
+    assert evidence.qualifying_gate_run.head_sha == sync_head
     assert evidence.acceptance_met is False
     assert evidence.summary_check_pass is False
     assert evidence.lint_ruff_check_pass is False
