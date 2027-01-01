@@ -102,8 +102,23 @@ def test_sync_core_unattributed_detects_matching_comment() -> None:
     assert found is True
 
 
-def test_sync_core_ignores_stale_gate_summary_for_same_pr() -> None:
+@pytest.mark.parametrize(
+    "handoff_message, has_finding",
+    [
+        pytest.param(None, False, id="gate-summary"),
+        pytest.param("The finding has cleared.", False, id="sync-core-cleared"),
+        pytest.param("Retrying classification.", True, id="sync-core-no-finding-status"),
+    ],
+)
+def test_sync_core_uses_latest_applicable_finding(
+    handoff_message: str | None, has_finding: bool
+) -> None:
     head = "abcdef1234567890deadbeefcafebabe"
+    latest_body = (
+        f"{handoff_message}\n<!-- sync-core/v1: handoff -->"
+        if handoff_message is not None
+        else f"<!-- gate-summary: pr=196 head={head[:12]} -->\nAll checks green."
+    )
     comments = [
         {
             "body": (
@@ -113,10 +128,7 @@ def test_sync_core_ignores_stale_gate_summary_for_same_pr() -> None:
             "updated_at": "2026-01-01T00:00:00Z",
         },
         {
-            "body": (
-                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
-                "## Automated Status Summary\nAll checks green."
-            ),
+            "body": latest_body,
             "updated_at": "2026-01-02T00:00:00Z",
         },
     ]
@@ -125,8 +137,10 @@ def test_sync_core_ignores_stale_gate_summary_for_same_pr() -> None:
         yield from comments
 
     with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
-        found = readiness.sync_core_unattributed_summary_for_head("o/r", 196, head)
-    assert found is False
+        found = readiness.sync_core_unattributed_summary_for_head(
+            "o/r", 196, head, comment_issue_number=197 if handoff_message is not None else None
+        )
+    assert found is has_finding
 
 
 def test_evidence_acceptance_not_met_when_readiness_blocks() -> None:
@@ -636,7 +650,52 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
     assert evidence.acceptance_met is True
 
 
-def test_collect_evidence_scans_followup_issue_when_open() -> None:
+@pytest.mark.parametrize(
+    "comment_body, blocks_acceptance",
+    [
+        pytest.param(
+            "<!-- gate-summary: pr=196 head={short_head} -->\nUnattributed summary finding.",
+            True,
+            id="gate-summary",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=196 head={head} -->\n"
+            "Reopened because `summary` is still present.",
+            True,
+            id="sync-core-reopen",
+        ),
+        pytest.param(
+            "Reopened because the finding is still present.\n<!-- sync-core/v1: handoff -->",
+            True,
+            id="sync-core-issue-level-reopen",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=196 head=deadcafe1234 -->\n"
+            "Reopened because the finding is still present.",
+            False,
+            id="sync-core-stale-head",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=999 head={head} -->\n"
+            "Reopened because the finding is still present.",
+            False,
+            id="sync-core-other-pr",
+        ),
+        pytest.param(
+            "<!-- sync-core/v1 handoff pr=196 head={head} -->\nThe finding has cleared.",
+            False,
+            id="sync-core-cleared",
+        ),
+        pytest.param(
+            "Reopened because the finding is still present.",
+            False,
+            id="unmarked-comment",
+        ),
+    ],
+)
+def test_collect_evidence_scans_followup_issue_when_open(
+    comment_body: str, blocks_acceptance: bool
+) -> None:
     ready = _ready_readiness()
     head = ready.sync_head_sha
 
@@ -650,7 +709,9 @@ def test_collect_evidence_scans_followup_issue_when_open() -> None:
 
             return {"content": base64.b64encode(SAMPLE_PYPROJECT).decode("ascii")}, {}
         if "/actions/workflows/" in path:
-            return {"workflow_runs": []}, {}
+            return {"workflow_runs": [{"id": 77, "head_sha": head, "conclusion": "success"}]}, {}
+        if "/actions/runs/77/jobs" in path:
+            return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if path.endswith("/issues/197"):
             return {"state": "open"}, {}
         if "/pulls/196" in path:
@@ -673,10 +734,7 @@ def test_collect_evidence_scans_followup_issue_when_open() -> None:
             return iter(
                 [
                     {
-                        "body": (
-                            f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
-                            "unattributed summary finding on gate"
-                        ),
+                        "body": comment_body.format(head=head, short_head=head[:12]),
                         "updated_at": "2026-01-02T00:00:00Z",
                     }
                 ]
@@ -689,8 +747,8 @@ def test_collect_evidence_scans_followup_issue_when_open() -> None:
     ):
         evidence = readiness.collect_evidence(repo="o/r", token="t")
     assert evidence.followup_issue_number == 197
-    assert evidence.followup_issue_unattributed_summary_for_head is True
-    assert evidence.acceptance_met is False
+    assert evidence.followup_issue_unattributed_summary_for_head is blocks_acceptance
+    assert evidence.acceptance_met is (not blocks_acceptance)
 
 
 def test_pyproject_missing_on_ref_returns_false() -> None:
