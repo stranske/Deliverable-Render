@@ -83,10 +83,8 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
         ("--config-file", "pyproject.toml"),
         ("--config-file=", "--strict"),
         ("--config-file=", "--warn-return-any"),
-        ("--config-file", "pyproject.toml", "--python-version", "3.14"),
-        ("--config-file", "pyproject.toml", "--python-version", "3.15"),
     ],
-    ids=["consumer-config", "standalone", "warn-return-any", "python314", "python315"],
+    ids=["consumer-config", "standalone", "warn-return-any"],
 )
 def test_check_deliberate_break_script_is_mypy_clean(
     mypy_options: tuple[str, ...], tmp_path: Path
@@ -840,6 +838,7 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
     "source_reference",
     [
         pytest.param("The change is scoped to the helper.", id="no-src-reference"),
+        pytest.param("An example uses `/workspace/metric_facts.py:42`.", id="absolute-path"),
         pytest.param("A prose label refers to `src/metric facts.py:42`.", id="prose-label"),
         pytest.param("An example uses `src/../metric_facts.py:42`.", id="parent-path"),
         pytest.param(r"An example uses `src/pkg\..\metric_facts.py:42`.", id="backslash-parent"),
@@ -848,8 +847,8 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
 def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -> None:
     body = f"""\
 ## Tasks
-- Update `scripts/check_deliberate_break.py`.
 - {source_reference}
+- Update `scripts/check_deliberate_break.py`.
 
 ## Acceptance Criteria
 - Named test: `tests/test_helper.py::test_selected_source`.

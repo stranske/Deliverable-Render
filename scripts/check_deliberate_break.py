@@ -460,7 +460,7 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
     if yaml_paths:
         return yaml_paths[0]
 
-    implementation_paths: list[str] = [
+    implementation_paths = [
         path
         for path in ordered_paths
         if not path.endswith("/")
