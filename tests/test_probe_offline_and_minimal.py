@@ -427,14 +427,23 @@ def test_operator_instructions_present() -> None:
     assert "Local-file link check target." in html
 
 
-def test_probe_package_export_survives_repeated_calls() -> None:
+def test_probe_package_export_survives_package_first_import() -> None:
     script = """
-import deliverable_render.probe as probe
+import sys
+from importlib import import_module
 
-first = probe.build_probe()
-second = probe.build_probe()
-assert first == second
-assert callable(probe.build_probe)
+import deliverable_render.probe as probe
+from deliverable_render.probe import build_probe as package_build_probe
+
+module_name = "deliverable_render.probe.build_probe"
+assert module_name not in sys.modules
+first = package_build_probe()
+submodule = import_module(module_name)
+assert sys.modules[module_name] is submodule
+assert probe.build_probe is package_build_probe
+assert first == submodule.build_probe()
+assert probe.build_probe() == first
+assert probe.build_probe(False) == submodule.build_probe(False)
 """
     proc = subprocess.run(
         [sys.executable, "-c", script],
@@ -446,13 +455,17 @@ assert callable(probe.build_probe)
     assert proc.returncode == 0, proc.stderr
 
 
-def test_probe_submodule_function_survives_repeated_calls() -> None:
+def test_probe_package_export_survives_submodule_first_import() -> None:
     script = """
-from deliverable_render.probe.build_probe import build_probe
+from deliverable_render.probe.build_probe import build_probe as direct_build_probe
 
-first = build_probe()
-second = build_probe()
-assert first == second
+import deliverable_render.probe as probe
+from deliverable_render.probe import build_probe as package_build_probe
+
+assert callable(package_build_probe), "the submodule import replaced the package function"
+assert probe.build_probe is package_build_probe
+assert package_build_probe() == direct_build_probe()
+assert package_build_probe(False) == direct_build_probe(False)
 """
     proc = subprocess.run(
         [sys.executable, "-c", script],
@@ -476,6 +489,7 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
         env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
+    assert "found in sys.modules after import of package" not in proc.stderr
     written = out.read_text(encoding="utf-8")
     assert written == build_probe()
     assert out.stat().st_size > 1000

@@ -2,25 +2,29 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+import sys
+from types import ModuleType
 
 __all__ = ["build_probe"]
 
-if TYPE_CHECKING:
-    from deliverable_render.probe.build_probe import build_probe as build_probe
+
+def build_probe(include_pyodide_stage: bool = True) -> str:
+    """Build the probe HTML, loading the implementation on first use."""
+    from .build_probe import build_probe as build
+
+    return build(include_pyodide_stage=include_pyodide_stage)
 
 
-def _build_probe_lazy(include_pyodide_stage: bool = True) -> str:
-    """Lazy wrapper so the ``build_probe`` submodule does not replace this export."""
-    from importlib import import_module
+class _ProbePackage(ModuleType):
+    def __setattr__(self, name: str, value: object) -> None:
+        if (
+            name == "build_probe"
+            and isinstance(value, ModuleType)
+            and value is sys.modules.get(f"{__name__}.build_probe")
+        ):
+            # Importlib registers the child in sys.modules before binding it here.
+            return
+        super().__setattr__(name, value)
 
-    impl_module = import_module(".build_probe", package=__name__)
-    result = cast(
-        str,
-        impl_module.build_probe(include_pyodide_stage=include_pyodide_stage),
-    )
-    globals()["build_probe"] = _build_probe_lazy
-    return result
 
-
-build_probe = _build_probe_lazy
+sys.modules[__name__].__class__ = _ProbePackage
