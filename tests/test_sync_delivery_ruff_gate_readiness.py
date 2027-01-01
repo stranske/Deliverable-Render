@@ -665,8 +665,8 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
             id="sync-core-reopen",
         ),
         pytest.param(
-            "<!-- sync-core/v1 handoff fp=abc123 -->\n"
-            "Reopened because the finding is still present.",
+            "Reopened because the finding is still present.\n"
+            "<!-- sync-core/v1: handoff fp=abc123 -->",
             True,
             id="sync-core-issue-level-reopen",
         ),
@@ -804,17 +804,26 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
 
 
 @pytest.mark.parametrize(
-    "pr_head, summary_state, ruff_conclusion",
+    "pr_head, summary_state, ruff_conclusion, sync_ruff_conclusion",
     [
-        pytest.param("a" * 40, "success", "success", id="matching-head"),
-        pytest.param("a" * 40, "failure", "success", id="matching-head-failed-summary-status"),
-        pytest.param("a" * 40, "success", "failure", id="matching-head-failed-ruff-check"),
-        pytest.param("c" * 40, "success", "success", id="different-prefix"),
-        pytest.param("a" * 12 + "c" * 28, "success", "success", id="same-prefix"),
+        pytest.param("a" * 40, "success", "success", "success", id="matching-head"),
+        pytest.param(
+            "a" * 40, "failure", "success", "success", id="matching-head-failed-summary-status"
+        ),
+        pytest.param(
+            "a" * 40, "success", "failure", "failure", id="matching-head-failed-ruff-check"
+        ),
+        pytest.param("c" * 40, "success", "success", "failure", id="different-prefix"),
+        pytest.param("a" * 12 + "c" * 28, "success", "success", "failure", id="same-prefix"),
+        pytest.param("c" * 40, "success", "success", "success", id="different-heads-both-green"),
     ],
 )
 def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
-    pr_head: str, summary_state: str, ruff_conclusion: str, capsys: pytest.CaptureFixture[str]
+    pr_head: str,
+    summary_state: str,
+    ruff_conclusion: str,
+    sync_ruff_conclusion: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Green PR checks certify the sync head only when the full SHAs match."""
     import base64
@@ -857,8 +866,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
             return {"state": "closed"}, {}
         if path in (check_runs_path, f"{sync_commit_path}/check-runs?per_page=100"):
             check_requests.append(path)
-            # When the heads differ, only the PR head has a green Ruff check.
-            conclusion = ruff_conclusion if path == check_runs_path else "failure"
+            conclusion = ruff_conclusion if path == check_runs_path else sync_ruff_conclusion
             return {"check_runs": [{"name": "python ci / lint-ruff", "conclusion": conclusion}]}, {}
         if path in (status_path, f"{sync_commit_path}/status"):
             check_requests.append(path)
