@@ -556,6 +556,24 @@ def test_probe_package_preserves_ordinary_attribute_assignments(
     assert vars(probe)["build_probe"] is same_name_module
 
 
+def test_probe_package_export_remains_callable_after_builder_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    submodule = import_module("deliverable_render.probe.build_probe")
+    package_build_probe = probe.build_probe
+
+    def fail_build(include_pyodide_stage: bool) -> str:
+        raise OSError("probe build failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(submodule, "build_probe", fail_build)
+        with pytest.raises(OSError, match="probe build failed"):
+            probe.build_probe()
+
+    assert probe.build_probe is package_build_probe
+    assert probe.build_probe() == submodule.build_probe()
+
+
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
         proc = subprocess.run(
