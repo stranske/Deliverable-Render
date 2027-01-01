@@ -78,13 +78,14 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
 
 
 def test_check_deliberate_break_script_is_mypy_clean() -> None:
-    """Regression: _fallback_marker else-branch must not assign str | None to a str binding."""
+    """Gate requires the helper to type-check, including paths inferred from PR prose."""
 
     proc = subprocess.run(
         [
             sys.executable,
             "-m",
             "mypy",
+            "--warn-return-any",
             "scripts/check_deliberate_break.py",
         ],
         cwd=Path(__file__).resolve().parents[1],

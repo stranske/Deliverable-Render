@@ -421,16 +421,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
         r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
     )
     if text_mutation:
-        implementation_paths = [
-            str(path)
-            for path in re.findall(r"`(src/[^`:]+\.py)(?::[^`]+)?`", markdown)
-            if "/" in path and not path.endswith("test_")
-        ]
-        metric_paths = [path for path in implementation_paths if "metric_facts" in path]
+        text_paths = []
+        for match in re.finditer(r"`(src/[^`:]+\.py)(?::[^`]+)?`", markdown):
+            path = match.group(1)
+            if "/" in path and not path.endswith("test_"):
+                text_paths.append(path)
+        metric_paths = [path for path in text_paths if "metric_facts" in path]
         if metric_paths:
             return metric_paths[0]
-        if implementation_paths:
-            return implementation_paths[0]
+        if text_paths:
+            return text_paths[0]
 
     ordered_paths: list[str] = []
     for text in (named_line, markdown):
