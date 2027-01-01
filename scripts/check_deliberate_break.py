@@ -427,16 +427,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str | 
         r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
     )
     if text_mutation:
-        text_paths = [
+        implementation_paths: list[str] = [
             path
             for path in _candidate_paths(markdown)
             if path.startswith("src/") and path.endswith(".py")
         ]
-        metric_paths = [path for path in text_paths if "metric_facts" in path]
+        metric_paths = [path for path in implementation_paths if "metric_facts" in path]
         if metric_paths:
             return metric_paths[0]
-        if text_paths:
-            return text_paths[0]
+        if implementation_paths:
+            return implementation_paths[0]
 
     ordered_paths: list[str] = []
     for text in (named_line, markdown):

@@ -79,7 +79,7 @@ def test_deliberate_break_helper_collects_without_import_error() -> None:
 
 @pytest.mark.parametrize(
     "mypy_options",
-    [(), ("--config-file=",)],
+    [("--config-file", "pyproject.toml"), ("--config-file=", "--strict")],
     ids=["consumer-config", "standalone"],
 )
 def test_check_deliberate_break_script_is_mypy_clean(mypy_options: tuple[str, ...]) -> None:
@@ -91,7 +91,7 @@ def test_check_deliberate_break_script_is_mypy_clean(mypy_options: tuple[str, ..
             "-m",
             "mypy",
             *mypy_options,
-            "--warn-return-any",
+            "--no-incremental",
             "scripts/check_deliberate_break.py",
         ],
         cwd=Path(__file__).resolve().parents[1],
