@@ -814,19 +814,30 @@ def test_main_evidence_exit_success_when_acceptance_met() -> None:
 
 
 @pytest.mark.parametrize(
-    "pr_head, summary_state, ruff_conclusion, sync_ruff_conclusion",
+    "pr_head, summary_state, ruff_conclusion, sync_ruff_conclusion, ruff_via_status",
     [
-        pytest.param("a" * 40, "success", "success", "success", id="matching-head"),
+        pytest.param("a" * 40, "success", "success", "success", False, id="matching-head"),
         pytest.param(
-            "a" * 40, "failure", "success", "success", id="matching-head-failed-summary-status"
+            "a" * 40,
+            "failure",
+            "success",
+            "success",
+            False,
+            id="matching-head-failed-summary-status",
         ),
         pytest.param(
-            "a" * 40, "success", "failure", "failure", id="matching-head-failed-ruff-check"
+            "a" * 40, "success", "failure", "failure", False, id="matching-head-failed-ruff-check"
         ),
-        pytest.param("c" * 40, "success", "success", "failure", id="different-prefix"),
-        pytest.param("a" * 12 + "c" * 28, "success", "success", "failure", id="same-prefix"),
-        pytest.param("c" * 40, "success", "success", None, id="green-pr-no-sync-checks"),
-        pytest.param("c" * 40, "success", "success", "success", id="different-heads-both-green"),
+        pytest.param("c" * 40, "success", "success", "failure", False, id="different-prefix"),
+        pytest.param("a" * 12 + "c" * 28, "success", "success", "failure", False, id="same-prefix"),
+        pytest.param("c" * 40, "success", "success", None, False, id="green-pr-no-sync-checks"),
+        pytest.param(
+            "c" * 40, "success", "success", "success", False, id="different-heads-both-green"
+        ),
+        pytest.param("a" * 40, "success", "success", None, True, id="matching-head-green-statuses"),
+        pytest.param(
+            "c" * 40, "success", "success", None, True, id="different-head-green-statuses"
+        ),
     ],
 )
 def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
@@ -834,6 +845,7 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
     summary_state: str,
     ruff_conclusion: str,
     sync_ruff_conclusion: str | None,
+    ruff_via_status: bool,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Green PR checks certify the sync head only when the full SHAs match."""
@@ -881,14 +893,17 @@ def test_collect_evidence_rejects_pr_checks_from_mismatched_head_sha(
         if path in (check_runs_path, f"{sync_commit_path}/check-runs?per_page=100"):
             check_requests.append(path)
             conclusion = ruff_conclusion if path == check_runs_path else sync_ruff_conclusion
-            if conclusion is None:
+            if conclusion is None or (path == check_runs_path and ruff_via_status):
                 return {"check_runs": []}, {}
             return {"check_runs": [{"name": "python ci / lint-ruff", "conclusion": conclusion}]}, {}
         if path in (status_path, f"{sync_commit_path}/status"):
             check_requests.append(path)
             if path != status_path and sync_ruff_conclusion is None:
                 return {"statuses": []}, {}
-            return {"statuses": [{"context": "summary", "state": summary_state}]}, {}
+            statuses = [{"context": "summary", "state": summary_state}]
+            if path == status_path and ruff_via_status:
+                statuses.append({"context": "python ci / lint-ruff", "state": ruff_conclusion})
+            return {"statuses": statuses}, {}
         raise AssertionError(f"unexpected path: {path}")
 
     with (
