@@ -103,15 +103,31 @@ def test_sync_core_unattributed_detects_matching_comment() -> None:
 
 
 @pytest.mark.parametrize(
-    "handoff_message, has_finding",
+    "prior_gate_message, handoff_message, has_finding",
     [
-        pytest.param(None, False, id="gate-summary"),
-        pytest.param("The finding has cleared.", False, id="sync-core-cleared"),
-        pytest.param("Retrying classification.", True, id="sync-core-no-finding-status"),
+        pytest.param("Unattributed summary finding.", None, False, id="gate-summary"),
+        pytest.param(
+            "Unattributed summary finding.",
+            "The finding has cleared.",
+            False,
+            id="sync-core-cleared",
+        ),
+        pytest.param(
+            "Unattributed summary finding.",
+            "Retrying classification.",
+            True,
+            id="sync-core-no-finding-status",
+        ),
+        pytest.param(
+            "All checks green.",
+            "Reopened because the finding is still present.",
+            True,
+            id="sync-core-edited-reopen",
+        ),
     ],
 )
 def test_sync_core_uses_latest_applicable_finding(
-    handoff_message: str | None, has_finding: bool
+    prior_gate_message: str, handoff_message: str | None, has_finding: bool
 ) -> None:
     head = "abcdef1234567890deadbeefcafebabe"
     latest_body = (
@@ -119,24 +135,22 @@ def test_sync_core_uses_latest_applicable_finding(
         if handoff_message is not None
         else f"<!-- gate-summary: pr=196 head={head[:12]} -->\nAll checks green."
     )
-    comments = [
-        {
-            "body": (
-                f"<!-- gate-summary: pr=196 head={head[:12]} -->\n"
-                "unattributed summary finding on gate"
-            ),
-            "updated_at": "2026-01-01T00:00:00Z",
-        },
-        {
-            "body": latest_body,
-            "updated_at": "2026-01-02T00:00:00Z",
-        },
-    ]
+    prior_summary = {
+        "body": f"<!-- gate-summary: pr=196 head={head[:12]} -->\n{prior_gate_message}",
+        "created_at": "2026-01-01T00:00:00Z",
+    }
+    latest_comment = {
+        "body": latest_body,
+        "created_at": "2026-01-02T00:00:00Z",
+    }
+    comments = [prior_summary, latest_comment]
+    if handoff_message is not None:
+        # The API lists comments by creation time even when an older comment was edited later.
+        latest_comment["created_at"] = "2025-12-31T00:00:00Z"
+        latest_comment["updated_at"] = "2026-01-02T00:00:00Z"
+        comments.reverse()
 
-    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
-        yield from comments
-
-    with patch.object(readiness, "iter_issue_comments", side_effect=fake_iter):
+    with patch.object(readiness, "iter_issue_comments", return_value=iter(comments)):
         found = readiness.sync_core_unattributed_summary_for_head(
             "o/r", 196, head, comment_issue_number=197 if handoff_message is not None else None
         )
@@ -596,8 +610,11 @@ def test_pr_check_conclusions_merges_commit_status_context() -> None:
     assert conclusions["summary"] == "success"
 
 
-def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
+@pytest.mark.parametrize("pr_tracks_sync_head", [True, False], ids=["matching", "stale-pr"])
+def test_collect_evidence_wires_readiness_gate_runs_and_checks(pr_tracks_sync_head: bool) -> None:
     ready = _ready_readiness()
+    prior_head = "c" * 40
+    pr_head = ready.sync_head_sha if pr_tracks_sync_head else prior_head
 
     def fake_request(path: str, *, token: str | None = None) -> tuple[object, dict[str, str]]:
         if path.endswith("/commits/sync%2Fworkflows-delivery"):
@@ -611,43 +628,42 @@ def test_collect_evidence_wires_readiness_gate_runs_and_checks() -> None:
         if "/actions/workflows/" in path:
             return {
                 "workflow_runs": [
+                    {"id": 76, "head_sha": prior_head, "conclusion": "success"},
                     {
                         "id": 77,
                         "head_sha": ready.sync_head_sha,
                         "conclusion": "success",
-                    }
+                    },
                 ]
             }, {}
-        if "/actions/runs/77/jobs" in path:
+        if "/actions/runs/76/jobs" in path or "/actions/runs/77/jobs" in path:
             return {"jobs": [{"name": "summary", "conclusion": "success"}]}, {}
         if "/pulls/196" in path:
-            return {"head": {"sha": ready.sync_head_sha}}, {}
+            return {"head": {"sha": pr_head}}, {}
         if path.endswith("/issues/197"):
             return {"state": "closed"}, {}
-        if "/check-runs" in path:
+        if path.endswith(f"/commits/{pr_head}/check-runs?per_page=100"):
             return {
                 "check_runs": [
                     {"name": "summary", "conclusion": "success"},
                     {"name": "python ci / lint-ruff", "conclusion": "success"},
                 ]
             }, {}
-        if path.endswith("/status"):
+        if path.endswith(f"/commits/{pr_head}/status"):
             return {"statuses": []}, {}
         raise AssertionError(path)
 
-    def fake_iter(repo: str, issue_number: int, *, token: str | None = None):
-        return iter([])
-
     with (
         patch.object(readiness, "_request_json_with_headers", side_effect=fake_request),
-        patch.object(readiness, "iter_issue_comments", side_effect=fake_iter),
+        patch.object(readiness, "iter_issue_comments", return_value=iter([])),
     ):
         evidence = readiness.collect_evidence(repo="o/r", token="t")
     assert evidence.readiness.ready_for_gate_evidence is True
-    assert evidence.summary_check_pass is True
-    assert evidence.lint_ruff_check_pass is True
     assert evidence.qualifying_gate_run is not None
-    assert evidence.acceptance_met is True
+    assert evidence.qualifying_gate_run.run_id == 77
+    assert evidence.acceptance_met is pr_tracks_sync_head
+    assert evidence.summary_check_pass is pr_tracks_sync_head
+    assert evidence.lint_ruff_check_pass is pr_tracks_sync_head
 
 
 @pytest.mark.parametrize(
