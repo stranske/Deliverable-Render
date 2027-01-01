@@ -523,7 +523,7 @@ assert package_build_probe(False) == direct_build_probe(False)
 
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     out = tmp_path / "probe.html"
-    module = ["-m", "deliverable_render.probe.build_probe"]
+    module = ["-W", "error::RuntimeWarning", "-m", "deliverable_render.probe.build_probe"]
 
     proc = subprocess.run(
         [sys.executable, *module, "--out", str(out)],
@@ -533,11 +533,10 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
         env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "found in sys.modules after import of package" not in proc.stderr
-    written = out.read_text(encoding="utf-8")
-    assert written == build_probe()
-    assert out.stat().st_size > 1000
-    assert "Run probe" in written
+    written = out.read_bytes()
+    assert written == build_probe().encode("utf-8")
+    assert len(written) > 1000
+    assert b"Run probe" in written
 
     no_pyodide = tmp_path / "probe-no-pyodide.html"
     proc_no_pyodide = subprocess.run(
@@ -548,10 +547,10 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
         env=_PROBE_CLI_ENV,
     )
     assert proc_no_pyodide.returncode == 0, proc_no_pyodide.stderr
-    assert no_pyodide.read_text(encoding="utf-8") == build_probe(include_pyodide_stage=False)
+    assert no_pyodide.read_bytes() == build_probe(include_pyodide_stage=False).encode("utf-8")
 
-    sentinel = "<!-- refuse-overwrite-sentinel -->\n"
-    out.write_text(sentinel, encoding="utf-8")
+    sentinel = b"existing output\r\n"
+    out.write_bytes(sentinel)
 
     proc_overwrite = subprocess.run(
         [sys.executable, *module, "--out", str(out)],
@@ -562,7 +561,7 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     )
     assert proc_overwrite.returncode == 2
     assert "already exists" in proc_overwrite.stderr
-    assert out.read_text(encoding="utf-8") == sentinel
+    assert out.read_bytes() == sentinel
 
     proc_force = subprocess.run(
         [sys.executable, *module, "--force", "--out", str(out)],
@@ -572,4 +571,4 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
         env=_PROBE_CLI_ENV,
     )
     assert proc_force.returncode == 0, proc_force.stderr
-    assert out.read_text(encoding="utf-8") == build_probe()
+    assert out.read_bytes() == written

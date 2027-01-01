@@ -58,7 +58,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v --cov=src --cov-report=term-missing --cov-report=xml"
+# Full-suite CI enables coverage explicitly with --cov.
+addopts = "-v --cov-report=term-missing --cov-report=xml"
 pythonpath = ["src"]
 markers = [
     "slow: network or full Workflows clone (excluded by default in Gate)",
