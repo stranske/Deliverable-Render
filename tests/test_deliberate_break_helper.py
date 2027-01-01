@@ -757,8 +757,16 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
             "src/deliverable_render/store/metric_facts.py",
         ),
         ("", "src/deliverable_render/store/communication.py"),
+        (
+            "Task: `src/../metric_facts.py:139-140` is outside the source tree.",
+            "src/deliverable_render/store/communication.py",
+        ),
+        (
+            "Task: `src/invalid path/metric_facts.py:139-140` is a prose label.",
+            "src/deliverable_render/store/communication.py",
+        ),
     ],
-    ids=["prefer-metric-facts", "first-source-path"],
+    ids=["prefer-metric-facts", "first-source-path", "parent-path", "prose-label"],
 )
 def test_fallback_marker_links_deliberate_break_to_confirm_named_test(
     additional_task: str, expected_break_file: str
