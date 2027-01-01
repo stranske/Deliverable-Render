@@ -875,6 +875,22 @@ def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -
     assert spec.break_file == "scripts/check_deliberate_break.py"
 
 
+def test_text_mutation_prefers_padded_python_path_over_yaml_fallback() -> None:
+    body = """\
+## Tasks
+- Configure the fields in `config/fields.yaml`.
+- Build the text in ` src/communication.py:42-44 `.
+
+## Acceptance Criteria
+- Named test: `tests/test_helper.py::test_selected_source`.
+- Deliberate-break: drop `selected_source` from the text and confirm `test_selected_source` fails.
+"""
+    spec = parse_deliberate_break_spec(body)
+
+    assert spec is not None
+    assert spec.break_file == "src/communication.py"
+
+
 @pytest.mark.parametrize(
     "ignored_reference",
     [

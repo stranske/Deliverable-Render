@@ -1,5 +1,5 @@
 diff --git a/scripts/check_deliberate_break.py b/scripts/check_deliberate_break.py
-index df7dd8b..0db5046 100644
+index 2ac5130..9cf7480 100644
 --- a/scripts/check_deliberate_break.py
 +++ b/scripts/check_deliberate_break.py
 @@ -481,16 +481,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
@@ -26,7 +26,7 @@ index df7dd8b..0db5046 100644
      ordered_paths: list[str] = []
      for text in (named_line, markdown):
 diff --git a/templates/consumer-repo/scripts/check_deliberate_break.py b/templates/consumer-repo/scripts/check_deliberate_break.py
-index df7dd8b..0db5046 100644
+index 2ac5130..9cf7480 100644
 --- a/templates/consumer-repo/scripts/check_deliberate_break.py
 +++ b/templates/consumer-repo/scripts/check_deliberate_break.py
 @@ -481,16 +481,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
@@ -54,10 +54,10 @@ index df7dd8b..0db5046 100644
      for text in (named_line, markdown):
 diff --git a/tests/test_deliberate_break_helper.py b/tests/test_deliberate_break_helper.py
 new file mode 100644
-index 0000000..ffb9aec
+index 0000000..6680be9
 --- /dev/null
 +++ b/tests/test_deliberate_break_helper.py
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,141 @@
 +"""Regression tests for deliberate-break target selection in shared automation."""
 +
 +import subprocess
@@ -159,6 +159,22 @@ index 0000000..ffb9aec
 +
 +    assert spec is not None
 +    assert spec.break_file == expected
++
++
++def test_text_mutation_prefers_padded_python_path_over_yaml_fallback() -> None:
++    body = """\
++## Tasks
++- Configure the fields in `config/fields.yaml`.
++- Build the text in ` src/communication.py:42-44 `.
++
++## Acceptance Criteria
++- Named test: `tests/test_helper.py::test_selected_source`.
++- Deliberate-break: drop `selected_source` from the text and confirm `test_selected_source` fails.
++"""
++    spec = parse_deliberate_break_spec(body)
++
++    assert spec is not None
++    assert spec.break_file == "src/communication.py"
 +
 +
 +@pytest.mark.parametrize(
