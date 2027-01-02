@@ -614,6 +614,161 @@ def test_tamper_check_does_not_treat_nested_if_helper_as_deliberate_test_relocat
     )
 
 
+def _real_git_tamper(tmp_path: Path, base_source: str, head_source: str) -> list[str]:
+    """Commit both sources to a scratch repo and run the tamper check on the real diff."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    test_file = tmp_path / _TAMPER_FILE
+    test_file.parent.mkdir(parents=True)
+    git("init", "-q")
+    commits = []
+    for source in (base_source, head_source):
+        test_file.write_text(source, encoding="utf-8")
+        git("add", _TAMPER_FILE)
+        git("commit", "-q", "--no-gpg-sign", "-m", "state")
+        commits.append(git("rev-parse", "HEAD"))
+    return check_deliberate_break._changed_assertions(
+        commits[0], commits[1], _TAMPER_FILE, tmp_path, deliberate_test_name=_NEW_TEST
+    )
+
+
+_RAN = "assert compute() == expected"
+_REPLACEMENT = "assert compute() == updated"
+
+
+@pytest.mark.parametrize("new_test_first", [False, True], ids=["below", "above"])
+@pytest.mark.parametrize(
+    "dead_replacement",
+    [
+        f"if False:\n        {_REPLACEMENT}",
+        f"if not True:\n        {_REPLACEMENT}",
+        f"if 1 == 2:\n        {_REPLACEMENT}",
+        f"if ready and False:\n        {_REPLACEMENT}",
+        f"if True:\n        pass\n    else:\n        {_REPLACEMENT}",
+        f"while 0:\n        {_REPLACEMENT}",
+        f"for _ in ():\n        {_REPLACEMENT}",
+        f"for _ in range(0):\n        {_REPLACEMENT}",
+        f"return\n    {_REPLACEMENT}",
+        f"pytest.skip('later')\n    {_REPLACEMENT}",
+        f"if ready:\n        return\n    else:\n        return\n    {_REPLACEMENT}",
+        f"try:\n        return\n    finally:\n        pass\n    {_REPLACEMENT}",
+    ],
+)
+def test_tamper_check_reports_relocation_behind_unreachable_replacement(
+    tmp_path: Path, dead_replacement: str, new_test_first: bool
+) -> None:
+    """Regression for #322: a replacement that never runs must not exempt a relocation."""
+
+    base = f"def test_existing():\n    {_RAN}\n"
+    source_test = f"def test_existing():\n    {dead_replacement}\n"
+    new_test = f"def {_NEW_TEST}():\n    {_RAN}\n"
+    functions = [new_test, source_test] if new_test_first else [source_test, new_test]
+    assert _real_git_tamper(tmp_path, base, "\n\n".join(functions)) == [f"-    {_RAN}"]
+
+
+@pytest.mark.parametrize(
+    "live_replacement",
+    [
+        f"if ready:\n        {_REPLACEMENT}",
+        f"if True:\n        {_REPLACEMENT}",
+        f"for _ in range(2):\n        {_REPLACEMENT}",
+        f"if ready:\n        return\n    {_REPLACEMENT}",
+        f"with pytest.raises(ValueError):\n        raise ValueError\n    {_REPLACEMENT}",
+        f"try:\n        return load()\n    except OSError:\n        pass\n    {_REPLACEMENT}",
+        f"while True:\n        if ready:\n            break\n    {_REPLACEMENT}",
+    ],
+)
+def test_tamper_check_exempts_replacement_that_can_run(
+    tmp_path: Path, live_replacement: str
+) -> None:
+    """Control for #322: runtime-dependent and swallowed exits leave the replacement live."""
+
+    base = f"def test_existing():\n    {_RAN}\n"
+    head = f"def test_existing():\n    {live_replacement}\n\n\ndef {_NEW_TEST}():\n    {_RAN}\n"
+    assert _real_git_tamper(tmp_path, base, head) == []
+
+
+def test_tamper_check_reports_relocation_into_dead_code(tmp_path: Path) -> None:
+    """Moving a check into an unreachable branch of the new test is still a relocation."""
+
+    base = f"def test_existing():\n    {_RAN}\n"
+    head = (
+        f"def {_NEW_TEST}():\n    if True:\n        pass\n    else:\n        {_RAN}\n\n\n"
+        f"def test_existing():\n    assert True\n"
+    )
+    assert _real_git_tamper(tmp_path, base, head) == [f"-    {_RAN}"]
+
+
+@pytest.mark.parametrize(
+    ("setup", "check"),
+    [
+        ("{name} = compute()", "assert {name} == 3"),
+        ("{name}, other = compute()", "assert {name} == other"),
+        ("import json as {name}", "assert {name}.loads('1') == 1"),
+        ("{name} = compute()", "assert all({name} > x for x in range(3))"),
+    ],
+)
+def test_tamper_check_reports_relocation_with_renamed_local(
+    tmp_path: Path, setup: str, check: str
+) -> None:
+    """Regression for #322: renaming a local must not hide a relocated assertion."""
+
+    def body(name: str) -> str:
+        return f"    {setup.format(name=name)}\n    {check.format(name=name)}\n"
+
+    base = f"def test_existing():\n{body('result')}"
+    head = (
+        f"def test_existing():\n    {setup.format(name='result')}\n    assert True\n\n\n"
+        f"def {_NEW_TEST}():\n{body('value')}"
+    )
+    assert _real_git_tamper(tmp_path, base, head) == [f"-    {check.format(name='result')}"]
+
+
+def test_tamper_check_exempts_local_renamed_within_source_test(tmp_path: Path) -> None:
+    """Control for #322: a source test that only renames its own local has lost nothing.
+
+    The second check is dropped, so the source test has a net loss, but the new test holds only
+    the renamed check, which the source test still runs.
+    """
+
+    base = (
+        "def test_existing():\n    result = compute()\n    assert result == 3\n"
+        "    assert ready() == state\n"
+    )
+    head = (
+        "def test_existing():\n    value = compute()\n    assert value == 3\n    assert True\n"
+        f"\n\ndef {_NEW_TEST}():\n    other = compute()\n    assert other == 3\n"
+    )
+    assert _real_git_tamper(tmp_path, base, head) == []
+
+
+def test_tamper_check_does_not_match_different_globals_or_renamed_tests(tmp_path: Path) -> None:
+    """Control for #322: only local names are interchangeable, and a test rename is no relocation."""
+
+    base = "def test_existing():\n    assert LEFT == 3\n"
+    head = (
+        "def test_existing():\n    assert True\n\n\n" f"def {_NEW_TEST}():\n    assert RIGHT == 3\n"
+    )
+    assert _real_git_tamper(tmp_path / "globals", base, head) == []
+
+    check = "    result = compute()\n    assert result == 3\n"
+    renamed_head = (
+        f"def test_renamed():\n{check}\n\n"
+        f"def {_NEW_TEST}():\n    other = load()\n    assert other == 3\n"
+    )
+    assert (
+        _real_git_tamper(tmp_path / "rename", f"def test_existing():\n{check}", renamed_head) == []
+    )
+
+
 def test_tamper_check_reports_nested_def_assertion_removed_with_new_test(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
