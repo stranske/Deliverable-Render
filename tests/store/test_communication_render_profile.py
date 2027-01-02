@@ -8,9 +8,12 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pptx import Presentation
@@ -3367,3 +3370,374 @@ def test_edited_mention_text_error_names_candidate_new_record_id(
     with pytest.raises(DeckBuildError, match="slide_id 'missing-thesis'") as thesis_exc_info:
         build_deck(TEMPLATE, thesis_missing_manifest, no_thesis_store)
     assert f"candidate record IDs: record:{entry2_mention_id}; " in str(thesis_exc_info.value)
+
+
+@dataclass
+class _InstrumentedStore:
+    path: Path
+    initial_bytes: bytes
+    initial_sha256: str
+    replacement_bytes: bytes | None
+    replacement_sha256: str | None
+    read_count: int = 0
+
+
+@pytest.fixture
+def instrumented_store_factory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., _InstrumentedStore]:
+    """Create a temporary store whose content reads are counted and optionally swapped after read 1."""
+    original_open = Path.open
+    tracked: dict[Path, _InstrumentedStore] = {}
+
+    def _tracked_open(self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        handle = original_open(self, mode, *args, **kwargs)
+        entry = tracked.get(self.resolve())
+        if entry is not None and "r" in mode and not any(flag in mode for flag in ("w", "a", "x")):
+            entry.read_count += 1
+            if entry.read_count == 1 and entry.replacement_bytes is not None:
+                staged = entry.path.parent / f".swap-{entry.path.name}"
+                with original_open(staged, "wb") as stream:
+                    stream.write(entry.replacement_bytes)
+                os.replace(staged, entry.path)
+        return handle
+
+    monkeypatch.setattr(Path, "open", _tracked_open)
+
+    def _make(
+        name: str,
+        initial_bytes: bytes,
+        *,
+        replacement_bytes: bytes | None = None,
+    ) -> _InstrumentedStore:
+        path = tmp_path / name
+        with original_open(path, "wb") as stream:
+            stream.write(initial_bytes)
+        entry = _InstrumentedStore(
+            path=path,
+            initial_bytes=initial_bytes,
+            initial_sha256=hashlib.sha256(initial_bytes).hexdigest(),
+            replacement_bytes=replacement_bytes,
+            replacement_sha256=(
+                hashlib.sha256(replacement_bytes).hexdigest()
+                if replacement_bytes is not None
+                else None
+            ),
+        )
+        tracked[path.resolve()] = entry
+        return entry
+
+    return _make
+
+
+def _snapshot_store_bytes(fund_name: str, *, amount: str = "$36B") -> bytes:
+    data = json.loads(STORE.read_text(encoding="utf-8"))
+    data["fund"]["name"] = fund_name
+    entry = data["entries"][0]
+    entry["thesis"] = f"Assets of {amount}"
+    entry["mentions"][0]["text"] = f"Capital of {amount}"
+    entry["mentions"][0]["src"]["quote"] = f"Assets of {amount}"
+    return json.dumps(data).encode("utf-8")
+
+
+def test_docx_memo_reads_store_once_for_validation_pin_and_rendering(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    instrumented_store_factory: Callable[..., _InstrumentedStore],
+) -> None:
+    """DOCX communication-synthesis memo must validate, hash, and render from one store read."""
+    snapshot_one_bytes = _snapshot_store_bytes("Snapshot One Fund", amount="$36B")
+    snapshot_two_bytes = _snapshot_store_bytes("Snapshot Two Fund", amount="$63B")
+
+    # 1. Overlay pinned to snapshot 1 succeeds in ordinary and strict modes (change + continuity)
+    #    even when snapshot 2 atomically replaces the file immediately after the first read.
+    for strict in (False, True):
+        for kind in ("change", "continuity"):
+            inst = instrumented_store_factory(
+                f"store_match_{strict}_{kind}.json",
+                snapshot_one_bytes,
+                replacement_bytes=snapshot_two_bytes,
+            )
+            overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+            overlay_data["store_sha256"] = inst.initial_sha256
+            overlay_path = tmp_path / f"overlay_match_{strict}_{kind}.json"
+            overlay_path.write_text(json.dumps(overlay_data), encoding="utf-8")
+
+            out = tmp_path / f"memo_match_{strict}_{kind}.docx"
+            extra = ["--kind", kind]
+            if strict:
+                extra.append("--strict")
+            assert docx_main(_docx_comm_args(inst.path, overlay_path, out, *extra)) == 0
+            assert capsys.readouterr().err == ""
+            assert inst.read_count == 1
+            text = " ".join(p.text for p in Document(str(out)).paragraphs)
+            assert "Snapshot One Fund" in text
+            assert "Snapshot Two Fund" not in text
+            if kind == "change":
+                assert "Assets of $36B" in text
+                assert "$63B" not in text
+            else:
+                assert "Policy unchanged" in text
+            # Confirm the atomic swap to snapshot 2 actually occurred on disk after read 1.
+            assert inst.path.read_bytes() == snapshot_two_bytes
+
+    # 2. Overlay pinned to snapshot 2 (post-swap bytes) must fail against snapshot 1 rather than
+    #    pinning snapshot 2 while rendering snapshot 1's fields.
+    for strict in (False, True):
+        for existing_output in (False, True):
+            inst = instrumented_store_factory(
+                f"store_post_swap_pin_{strict}_{existing_output}.json",
+                snapshot_one_bytes,
+                replacement_bytes=snapshot_two_bytes,
+            )
+            assert inst.replacement_sha256 is not None
+            overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+            overlay_data["store_sha256"] = inst.replacement_sha256
+            overlay_path = tmp_path / f"overlay_post_swap_{strict}_{existing_output}.json"
+            overlay_path.write_text(json.dumps(overlay_data), encoding="utf-8")
+
+            out = tmp_path / f"memo_post_swap_{strict}_{existing_output}.docx"
+            preserved = b"preserved memo before mismatch"
+            if existing_output:
+                out.write_bytes(preserved)
+            extra = ["--force"]
+            if strict:
+                extra.append("--strict")
+            assert docx_main(_docx_comm_args(inst.path, overlay_path, out, *extra)) == 2
+            err = capsys.readouterr().err
+            assert inst.read_count == 1
+            assert "store_sha256" in err
+            assert "does not match store digest" in err
+            assert inst.initial_sha256 in err
+            assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # 3. Validation uses the same single snapshot: valid snapshot 1 succeeds even if swapped to
+    #    invalid bytes; invalid snapshot 1 fails even if swapped to valid snapshot 2.
+    invalid_bytes = _snapshot_store_bytes("Corrupted Fund", amount="$B")
+    valid_then_invalid = instrumented_store_factory(
+        "store_valid_then_invalid.json",
+        snapshot_one_bytes,
+        replacement_bytes=invalid_bytes,
+    )
+    valid_overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    valid_overlay["store_sha256"] = valid_then_invalid.initial_sha256
+    valid_overlay_path = tmp_path / "overlay_valid_then_invalid.json"
+    valid_overlay_path.write_text(json.dumps(valid_overlay), encoding="utf-8")
+    valid_out = tmp_path / "valid_then_invalid.docx"
+    assert (
+        docx_main(
+            _docx_comm_args(valid_then_invalid.path, valid_overlay_path, valid_out, "--strict")
+        )
+        == 0
+    )
+    assert capsys.readouterr().err == ""
+    assert valid_then_invalid.read_count == 1
+    assert "Snapshot One Fund" in " ".join(p.text for p in Document(str(valid_out)).paragraphs)
+
+    invalid_then_valid = instrumented_store_factory(
+        "store_invalid_then_valid.json",
+        invalid_bytes,
+        replacement_bytes=snapshot_two_bytes,
+    )
+    invalid_overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    invalid_overlay["store_sha256"] = invalid_then_valid.replacement_sha256
+    invalid_overlay_path = tmp_path / "overlay_invalid_then_valid.json"
+    invalid_overlay_path.write_text(json.dumps(invalid_overlay), encoding="utf-8")
+    invalid_out = tmp_path / "invalid_then_valid.docx"
+    assert (
+        docx_main(_docx_comm_args(invalid_then_valid.path, invalid_overlay_path, invalid_out)) == 2
+    )
+    assert "store validation:" in capsys.readouterr().err
+    assert invalid_then_valid.read_count == 1
+    assert not invalid_out.exists()
+
+    # 4. Document-path validation still enforces --document-root and declared document mappings
+    #    against the parsed snapshot with a single store read.
+    doc_root = tmp_path / "doc-root"
+    doc_root.mkdir()
+    rel_paths = tmp_path / "rel_paths.json"
+    rel_paths.write_text(json.dumps({"doc-1": "letters/q2.pdf"}), encoding="utf-8")
+    inst_rel = instrumented_store_factory(
+        "store_rel_docroot.json",
+        snapshot_one_bytes,
+        replacement_bytes=snapshot_two_bytes,
+    )
+    rel_overlay = json.loads(MEMO.read_text(encoding="utf-8"))
+    rel_overlay["store_sha256"] = inst_rel.initial_sha256
+    rel_overlay_path = tmp_path / "rel_overlay.json"
+    rel_overlay_path.write_text(json.dumps(rel_overlay), encoding="utf-8")
+    rel_out = tmp_path / "rel_ok.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(inst_rel.path),
+                "--document-paths",
+                str(rel_paths),
+                "--document-root",
+                str(doc_root),
+                "--memo-overlay",
+                str(rel_overlay_path),
+                "--out",
+                str(rel_out),
+                "--strict",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().err == ""
+    assert inst_rel.read_count == 1
+    assert "Snapshot One Fund" in " ".join(p.text for p in Document(str(rel_out)).paragraphs)
+
+    escape_paths = tmp_path / "escape_paths.json"
+    escape_paths.write_text(json.dumps({"doc-1": "../outside.pdf"}), encoding="utf-8")
+    inst_escape = instrumented_store_factory(
+        "store_escape_docroot.json",
+        snapshot_one_bytes,
+        replacement_bytes=snapshot_two_bytes,
+    )
+    escape_out = tmp_path / "escape_out.docx"
+    assert (
+        docx_main(
+            [
+                "--profile",
+                "communication-synthesis",
+                "--store",
+                str(inst_escape.path),
+                "--document-paths",
+                str(escape_paths),
+                "--document-root",
+                str(doc_root),
+                "--memo-overlay",
+                str(rel_overlay_path),
+                "--out",
+                str(escape_out),
+            ]
+        )
+        == 2
+    )
+    assert "resolves outside document root" in capsys.readouterr().err
+    assert inst_escape.read_count == 1
+    assert not escape_out.exists()
+
+    # Missing store file fails cleanly through load_profile as well.
+    with pytest.raises(CommunicationRenderError, match="cannot read JSON store"):
+        load_profile(tmp_path / "nonexistent-store.json", PATHS)
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["ordinary", "strict"])
+def test_docx_memo_overlay_variants_in_ordinary_and_strict_modes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    strict: bool,
+) -> None:
+    """Matching, stale, and unpinned overlay fixtures keep their outcomes in ordinary and strict modes."""
+    corrected_store = _corrected_63b_store(tmp_path)
+    original_sha256 = hashlib.sha256(STORE.read_bytes()).hexdigest()
+    mode_flag = ("--strict",) if strict else ()
+
+    # Matching overlay pinned by store_sha256 succeeds cleanly in both modes.
+    sha_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    sha_overlay_data["store_sha256"] = original_sha256
+    sha_overlay = tmp_path / f"sha_overlay_{strict}.json"
+    sha_overlay.write_text(json.dumps(sha_overlay_data), encoding="utf-8")
+
+    sha_match_out = tmp_path / f"sha_match_{strict}.docx"
+    assert docx_main(_docx_comm_args(STORE, sha_overlay, sha_match_out, *mode_flag)) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $36B" in " ".join(p.text for p in Document(str(sha_match_out)).paragraphs)
+
+    # Matching overlay pinned by record_ids succeeds cleanly in both modes.
+    rec_overlay_data = json.loads(MEMO.read_text(encoding="utf-8"))
+    rec_overlay_data["changes"][0]["record_ids"] = [f"record:{CAPITAL_MENTION}"]
+    rec_overlay_data["continuity"] = []
+    rec_overlay = tmp_path / f"rec_overlay_{strict}.json"
+    rec_overlay.write_text(json.dumps(rec_overlay_data), encoding="utf-8")
+
+    rec_match_out = tmp_path / f"rec_match_{strict}.docx"
+    assert docx_main(_docx_comm_args(STORE, rec_overlay, rec_match_out, *mode_flag)) == 0
+    assert capsys.readouterr().err == ""
+    assert "Assets of $36B" in " ".join(p.text for p in Document(str(rec_match_out)).paragraphs)
+
+    # Stale store_sha256 overlay fails before publishing in both ordinary and strict modes.
+    for existing_output in (False, True):
+        out = tmp_path / f"sha_stale_{strict}_{existing_output}.docx"
+        preserved = b"preserved before stale sha"
+        if existing_output:
+            out.write_bytes(preserved)
+        assert (
+            docx_main(_docx_comm_args(corrected_store, sha_overlay, out, *mode_flag, "--force"))
+            == 2
+        )
+        err = capsys.readouterr().err
+        assert "store_sha256" in err
+        assert "does not match store digest" in err
+        assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # Stale record_ids overlay fails before publishing in both ordinary and strict modes.
+    for existing_output in (False, True):
+        out = tmp_path / f"rec_stale_{strict}_{existing_output}.docx"
+        preserved = b"preserved before stale record_id"
+        if existing_output:
+            out.write_bytes(preserved)
+        assert (
+            docx_main(_docx_comm_args(corrected_store, rec_overlay, out, *mode_flag, "--force"))
+            == 2
+        )
+        err = capsys.readouterr().err
+        assert CAPITAL_MENTION in err
+        assert "absent from render store" in err
+        assert out.read_bytes() == preserved if existing_output else not out.exists()
+
+    # Unpinned overlay against matching store warns and publishes in ordinary mode,
+    # and fails without publishing in strict mode.
+    unpinned_matching_out = tmp_path / f"unpinned_matching_{strict}.docx"
+    preserved_unpinned = b"preserved before strict unpinned"
+    if strict:
+        unpinned_matching_out.write_bytes(preserved_unpinned)
+    rc_unpinned_match = docx_main(
+        _docx_comm_args(
+            STORE, MEMO, unpinned_matching_out, *mode_flag, *(() if not strict else ("--force",))
+        )
+    )
+    err_unpinned_match = capsys.readouterr().err
+    assert "render-docx-memo: warning:" in err_unpinned_match
+    assert "unpinned" in err_unpinned_match
+    if strict:
+        assert rc_unpinned_match == 2
+        assert "strict mode rejects" in err_unpinned_match
+        assert unpinned_matching_out.read_bytes() == preserved_unpinned
+    else:
+        assert rc_unpinned_match == 0
+        assert "Assets of $36B" in " ".join(
+            p.text for p in Document(str(unpinned_matching_out)).paragraphs
+        )
+
+    # Unpinned overlay against corrected $63B store warns on unpinned + figure divergence and
+    # publishes in ordinary mode, and fails without publishing in strict mode.
+    unpinned_stale_out = tmp_path / f"unpinned_stale_{strict}.docx"
+    if strict:
+        unpinned_stale_out.write_bytes(preserved_unpinned)
+    rc_unpinned_stale = docx_main(
+        _docx_comm_args(
+            corrected_store,
+            MEMO,
+            unpinned_stale_out,
+            *mode_flag,
+            *(() if not strict else ("--force",)),
+        )
+    )
+    err_unpinned_stale = capsys.readouterr().err
+    assert "render-docx-memo: warning:" in err_unpinned_stale
+    assert "unpinned" in err_unpinned_stale
+    assert "$36B" in err_unpinned_stale
+    assert "$63B" in err_unpinned_stale
+    if strict:
+        assert rc_unpinned_stale == 2
+        assert "strict mode rejects" in err_unpinned_stale
+        assert unpinned_stale_out.read_bytes() == preserved_unpinned
+    else:
+        assert rc_unpinned_stale == 0
+        assert unpinned_stale_out.is_file()

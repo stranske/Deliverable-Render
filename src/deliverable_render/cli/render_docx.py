@@ -19,7 +19,7 @@ from deliverable_render.store.communication import (
     CommunicationRenderError,
     adapt_memo,
     adapt_store,
-    load_profile,
+    load_profile_bytes,
 )
 
 
@@ -103,10 +103,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.document_paths is None or args.memo_overlay is None:
             raise ValueError("communication-synthesis requires --document-paths and --memo-overlay")
-        data, paths = load_profile(
-            args.store, args.document_paths, document_root=args.document_root
+        store_bytes = args.store.read_bytes()
+        data, paths = load_profile_bytes(
+            store_bytes, args.document_paths, document_root=args.document_root
         )
-        store_sha256 = hashlib.sha256(args.store.read_bytes()).hexdigest()
+        store_sha256 = hashlib.sha256(store_bytes).hexdigest()
         # Require the same complete evidence mapping as the other outputs.
         render_store = adapt_store(data, paths, document_root=args.document_root)
         staleness_warnings: list[str] = []

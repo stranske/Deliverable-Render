@@ -304,20 +304,7 @@ def _check_money(value: Any, path: str, report: ValidationReport, key: str = "")
         )
 
 
-def validate_store(path: Path) -> ValidationReport:
-    """Validate without mutating the store or accepting syntax-only success."""
-    report = ValidationReport()
-    try:
-        data = json.loads(
-            path.read_text(encoding="utf-8"),
-            parse_constant=_reject_nonfinite,
-        )
-    except (OSError, UnicodeError, ValueError) as exc:
-        report.fail("input", "", f"cannot read JSON store: {exc}")
-        return report
-    if not isinstance(data, dict):
-        report.fail("type", "", "expected a top-level object")
-        return report
+def _validate_store_object(data: dict[str, Any], report: ValidationReport) -> None:
     upstream_fact_ref = False
     if "schema_version" in data:
         schema_version = data["schema_version"]
@@ -329,7 +316,7 @@ def validate_store(path: Path) -> ValidationReport:
                 "/schema_version",
                 f"unsupported schema_version {schema_version!r}; expected 'render-store/v1'",
             )
-            return report
+            return
     for name in REQUIRED_TOP_LEVEL:
         if name not in data:
             report.fail("missing", _path("", name), "required store field is absent")
@@ -492,6 +479,35 @@ def validate_store(path: Path) -> ValidationReport:
                 report,
             )
     _check_money(data, "", report)
+
+
+def validate_store_bytes(raw_bytes: bytes) -> tuple[ValidationReport, dict[str, Any] | None]:
+    """Validate raw JSON store bytes and return the report alongside the parsed object."""
+    report = ValidationReport()
+    try:
+        data = json.loads(
+            raw_bytes.decode("utf-8"),
+            parse_constant=_reject_nonfinite,
+        )
+    except (UnicodeError, ValueError) as exc:
+        report.fail("input", "", f"cannot read JSON store: {exc}")
+        return report, None
+    if not isinstance(data, dict):
+        report.fail("type", "", "expected a top-level object")
+        return report, None
+    _validate_store_object(data, report)
+    return report, data
+
+
+def validate_store(path: Path) -> ValidationReport:
+    """Validate without mutating the store or accepting syntax-only success."""
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError as exc:
+        report = ValidationReport()
+        report.fail("input", "", f"cannot read JSON store: {exc}")
+        return report
+    report, _ = validate_store_bytes(raw_bytes)
     return report
 
 
