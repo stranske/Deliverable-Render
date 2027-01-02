@@ -1,8 +1,8 @@
 diff --git a/scripts/check_deliberate_break.py b/scripts/check_deliberate_break.py
-index 2ac5130..9cf7480 100644
+index e57164b..b0e4a54 100644
 --- a/scripts/check_deliberate_break.py
 +++ b/scripts/check_deliberate_break.py
-@@ -481,16 +481,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
+@@ -482,16 +482,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
          r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
      )
      if text_mutation:
@@ -26,10 +26,10 @@ index 2ac5130..9cf7480 100644
      ordered_paths: list[str] = []
      for text in (named_line, markdown):
 diff --git a/templates/consumer-repo/scripts/check_deliberate_break.py b/templates/consumer-repo/scripts/check_deliberate_break.py
-index 2ac5130..9cf7480 100644
+index e57164b..b0e4a54 100644
 --- a/templates/consumer-repo/scripts/check_deliberate_break.py
 +++ b/templates/consumer-repo/scripts/check_deliberate_break.py
-@@ -481,16 +481,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
+@@ -482,16 +482,16 @@ def _infer_break_file(break_line: str, named_line: str, markdown: str) -> str |
          r"\b(?:drop|remove|omit)\s+`[^`]+`\s+from\s+the\s+text\b", break_line, re.IGNORECASE
      )
      if text_mutation:
@@ -54,10 +54,10 @@ index 2ac5130..9cf7480 100644
      for text in (named_line, markdown):
 diff --git a/tests/test_deliberate_break_helper.py b/tests/test_deliberate_break_helper.py
 new file mode 100644
-index 0000000..85a174d
+index 0000000..9a0dbd3
 --- /dev/null
 +++ b/tests/test_deliberate_break_helper.py
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,155 @@
 +"""Regression tests for deliberate-break target selection in shared automation."""
 +
 +import subprocess
@@ -162,22 +162,24 @@ index 0000000..85a174d
 +
 +
 +@pytest.mark.parametrize(
-+    "additional_reference",
++    ("additional_reference", "later_source"),
 +    [
-+        pytest.param("", id="padded-source-only"),
++        pytest.param("", "", id="padded-source-only"),
 +        pytest.param(
-+            "- See `src/metric_facts.py: line 42` for background.", id="skip-prose-location"
++            "- See `src/metric_facts.py: line 42` for background.", "", id="skip-prose-location"
 +        ),
++        pytest.param("", "- Also update `src/summary.py`.", id="first-source-wins"),
 +    ],
 +)
 +def test_text_mutation_prefers_valid_python_path_over_yaml_fallback(
-+    additional_reference: str,
++    additional_reference: str, later_source: str
 +) -> None:
 +    body = f"""\
 +## Tasks
 +- Configure the fields in `config/fields.yaml`.
 +{additional_reference}
 +- Build the text in ` src/communication.py:42-44 `.
++{later_source}
 +
 +## Acceptance Criteria
 +- Named test: `tests/test_helper.py::test_selected_source`.

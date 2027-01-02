@@ -876,22 +876,24 @@ def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -
 
 
 @pytest.mark.parametrize(
-    "additional_reference",
+    ("additional_reference", "later_source"),
     [
-        pytest.param("", id="padded-source-only"),
+        pytest.param("", "", id="padded-source-only"),
         pytest.param(
-            "- See `src/metric_facts.py: line 42` for background.", id="skip-prose-location"
+            "- See `src/metric_facts.py: line 42` for background.", "", id="skip-prose-location"
         ),
+        pytest.param("", "- Also update `src/summary.py`.", id="first-source-wins"),
     ],
 )
 def test_text_mutation_prefers_valid_python_path_over_yaml_fallback(
-    additional_reference: str,
+    additional_reference: str, later_source: str
 ) -> None:
     body = f"""\
 ## Tasks
 - Configure the fields in `config/fields.yaml`.
 {additional_reference}
 - Build the text in ` src/communication.py:42-44 `.
+{later_source}
 
 ## Acceptance Criteria
 - Named test: `tests/test_helper.py::test_selected_source`.
