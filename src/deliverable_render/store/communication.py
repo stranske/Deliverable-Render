@@ -24,7 +24,7 @@ from deliverable_render.store import (
     Theme,
 )
 from deliverable_render.store.metric_facts import _sha256_hex_for_path
-from deliverable_render.store.validate import project_evidence, validate_store
+from deliverable_render.store.validate import project_evidence, validate_store_bytes
 
 _CONTENT_HASH_SOURCE_ID = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -89,20 +89,32 @@ def _verify_versioned_document_digests(
             )
 
 
-def load_profile(
-    store_path: Path, paths_path: Path, document_root: Path | None = None
+def load_profile_bytes(
+    store_bytes: bytes, paths_path: Path, document_root: Path | None = None
 ) -> tuple[dict[str, Any], dict[str, str]]:
-    """Validate the source and load its separate, explicit document-path map."""
-    report = validate_store(store_path)
-    if not report.valid:
+    """Validate raw store bytes and load the separate, explicit document-path map."""
+    report, data = validate_store_bytes(store_bytes)
+    if not report.valid or data is None:
         first = report.issues[0]
         raise CommunicationRenderError(f"store validation: {first.path}: {first.message}")
-    data = json.loads(store_path.read_text(encoding="utf-8"))
     try:
         paths = json.loads(paths_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CommunicationRenderError(f"document-path mapping: {exc}") from exc
     return data, _validate_document_paths(paths, document_root=document_root)
+
+
+def load_profile(
+    store_path: Path, paths_path: Path, document_root: Path | None = None
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Validate the source and load its separate, explicit document-path map."""
+    try:
+        store_bytes = store_path.read_bytes()
+    except OSError as exc:
+        raise CommunicationRenderError(
+            f"store validation: : cannot read JSON store: {exc}"
+        ) from exc
+    return load_profile_bytes(store_bytes, paths_path, document_root=document_root)
 
 
 def _evidence(
