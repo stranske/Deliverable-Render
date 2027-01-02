@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import json
+import operator
 import os
 import re
 import shlex
@@ -20,6 +22,7 @@ from dataclasses import dataclass
 from importlib import import_module, metadata
 from io import BytesIO
 from pathlib import Path, PurePosixPath
+from typing import Any, NamedTuple
 
 _OSERROR_UNICODE_INDEX_ERRORS = (OSError, UnicodeError, IndexError)
 _SUBPROCESS_IMPORT_OS_ERRORS = (
@@ -47,6 +50,21 @@ SECTION_HEADER_RE = re.compile(r"^#{2,6}\s+(.+?)\s*$", re.MULTILINE)
 ASSERTION_DIFF_RE = re.compile(
     r"\b(assert|expect\(|pytest\.raises\(|assert\.)\b",
 )
+_CONSTANT_COMPARISONS: dict[type[ast.cmpop], Callable[[Any, Any], bool]] = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+}
+_TEST_ENDING_CALLS = {
+    ("pytest", "skip"),
+    ("pytest", "fail"),
+    ("pytest", "xfail"),
+    ("pytest", "exit"),
+    ("sys", "exit"),
+}
 DEFAULT_TIMEOUT_SECONDS = 120
 # Compatible installed versions may exceed this Workflows-owned bootstrap floor;
 # automatic repair remains reproducibly pinned by PYTEST_RUNTIME_DEPENDENCIES.
@@ -1267,18 +1285,11 @@ def _is_assertion_check(node: ast.AST) -> bool:
 
 
 def _count_direct_body_assertions(node: ast.AST) -> int:
-    """Count assert/raises in a test function body, excluding nested ``def`` bodies."""
+    """Count assert/raises that can run in a test body, excluding nested ``def`` bodies."""
 
     if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return 0
-    count = 0
-    for child in node.body:
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for sub in ast.walk(child):
-            if _is_assertion_check(sub):
-                count += 1
-    return count
+    return sum(_is_assertion_check(sub) for sub in _iter_reachable_body_nodes(node))
 
 
 def _test_function_checks(source: str | None) -> dict[str, int] | None:
@@ -1442,6 +1453,136 @@ def _iter_direct_body_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Ite
         stack.extend(reversed(list(ast.iter_child_nodes(current))))
 
 
+def _static_truth(expr: ast.expr) -> bool | None:
+    """Return the truth value ``expr`` always has, or None when it depends on runtime state."""
+
+    if isinstance(expr, ast.Constant):
+        return bool(expr.value)
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        if not expr.elts:
+            return False
+        return None if all(isinstance(elt, ast.Starred) for elt in expr.elts) else True
+    if isinstance(expr, ast.Dict):
+        if not expr.keys:
+            return False
+        return None if all(key is None for key in expr.keys) else True
+    if isinstance(expr, ast.Name) and expr.id == "TYPE_CHECKING":
+        return False
+    if isinstance(expr, ast.Attribute) and expr.attr == "TYPE_CHECKING":
+        return False
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        operand = _static_truth(expr.operand)
+        return None if operand is None else not operand
+    if isinstance(expr, ast.BoolOp):
+        # One operand decides the result: a false one for ``and``, a true one for ``or``.
+        deciding = isinstance(expr.op, ast.Or)
+        values = [_static_truth(value) for value in expr.values]
+        if deciding in values:
+            return deciding
+        return None if None in values else not deciding
+    if (
+        isinstance(expr, ast.Compare)
+        and len(expr.ops) == 1
+        and isinstance(expr.left, ast.Constant)
+        and isinstance(expr.comparators[0], ast.Constant)
+    ):
+        compare = _CONSTANT_COMPARISONS.get(type(expr.ops[0]))
+        try:
+            return None if compare is None else compare(expr.left.value, expr.comparators[0].value)
+        except TypeError:
+            return None
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Name)
+        and expr.func.id == "range"
+        and len(expr.args) == 1
+        and isinstance(expr.args[0], ast.Constant)
+        and isinstance(expr.args[0].value, int)
+    ):
+        return expr.args[0].value > 0
+    return None
+
+
+def _statement_exits(stmt: ast.stmt) -> bool:
+    """Return True when control never reaches the statement after ``stmt``.
+
+    Uncertain cases return False. That includes ``with`` blocks, because a context manager such
+    as ``pytest.raises`` can swallow the exception that ends its body.
+    """
+
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        func = stmt.value.func
+        return (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and (func.value.id, func.attr) in _TEST_ENDING_CALLS
+        )
+    if isinstance(stmt, ast.If):
+        truth = _static_truth(stmt.test)
+        if truth is not None:
+            return _block_exits(stmt.body if truth else stmt.orelse)
+        return _block_exits(stmt.body) and _block_exits(stmt.orelse)
+    if isinstance(stmt, ast.While):
+        return _static_truth(stmt.test) is True and not any(
+            isinstance(sub, ast.Break) for sub in ast.walk(stmt)
+        )
+    if isinstance(stmt, (ast.Try, ast.TryStar)):
+        return _block_exits(stmt.finalbody) or (
+            (_block_exits(stmt.body) or _block_exits(stmt.orelse))
+            and all(_block_exits(handler.body) for handler in stmt.handlers)
+        )
+    return False
+
+
+def _block_exits(block: list[ast.stmt]) -> bool:
+    return any(_statement_exits(stmt) for stmt in block)
+
+
+def _reachable_children(node: ast.AST) -> Iterator[ast.AST]:
+    """Yield ``node``'s children, leaving out blocks that constant control flow never enters."""
+
+    skipped_field = None
+    if isinstance(node, (ast.If, ast.IfExp, ast.While)):
+        truth = _static_truth(node.test)
+        if truth is not None:
+            skipped_field = "orelse" if truth else "body"
+    elif isinstance(node, ast.For) and _static_truth(node.iter) is False:
+        skipped_field = "body"
+    elif isinstance(node, (ast.Try, ast.TryStar)) and _block_exits(node.body):
+        skipped_field = "orelse"
+    for field, value in ast.iter_fields(node):
+        if field == skipped_field:
+            continue
+        for child in value if isinstance(value, list) else [value]:
+            if not isinstance(child, ast.AST):
+                continue
+            yield child
+            if isinstance(child, ast.stmt) and _statement_exits(child):
+                break
+
+
+def _iter_reachable_body_nodes(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> Iterator[ast.AST]:
+    """Yield direct-body nodes that can run, skipping nested functions, lambdas and dead code.
+
+    Only constant control flow is decided (``if False``, statements after ``return`` and so on).
+    A branch that depends on runtime state counts as reachable.
+    """
+
+    nested = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+    # Wrap the body so the top-level block is cut after an exit like any other block.
+    stack: list[ast.AST] = [ast.Module(body=node.body, type_ignores=[])]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, nested):
+            continue
+        yield current
+        stack.extend(reversed(list(_reachable_children(current))))
+
+
 def _is_self_comparison(expr: ast.expr, ops: tuple[type[ast.cmpop], ...]) -> bool:
     return (
         isinstance(expr, ast.Compare)
@@ -1467,31 +1608,81 @@ def _is_trivial_assert(node: ast.Assert) -> bool:
     )
 
 
+def _local_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Return the names ``node`` binds: parameters, assignments, imports and captures."""
+
+    names: set[str] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+            names.add(sub.id)
+        elif isinstance(sub, ast.arg):
+            names.add(sub.arg)
+        elif isinstance(sub, ast.alias):
+            names.add(sub.asname or sub.name.partition(".")[0])
+        elif isinstance(sub, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and sub.name:
+            names.add(sub.name)
+    return names
+
+
+def _rename_insensitive_dump(check: ast.expr, local_names: set[str]) -> str:
+    """Dump ``check`` with each local name replaced by its order of first appearance."""
+
+    placeholders: dict[str, str] = {}
+    normalized = copy.deepcopy(check)
+    for sub in ast.walk(normalized):
+        if isinstance(sub, ast.Name) and sub.id in local_names:
+            sub.id = placeholders.setdefault(sub.id, f"<local {len(placeholders)}>")
+        elif isinstance(sub, ast.arg) and sub.arg in local_names:
+            sub.arg = placeholders.setdefault(sub.arg, f"<local {len(placeholders)}>")
+    return ast.dump(normalized)
+
+
+class _AssertionEntry(NamedTuple):
+    key: str
+    rename_insensitive_key: str
+    lineno: int
+
+
 def _direct_body_non_trivial_assertion_entries(
-    source: str | None, function_name: str
-) -> list[tuple[str, int]]:
-    """Return ``(ast_key, lineno)`` entries for non-trivial direct-body checks."""
+    source: str | None, function_name: str, *, include_unreachable: bool = False
+) -> list[_AssertionEntry]:
+    """Return entries for the non-trivial direct-body checks that can run."""
 
     if not source or not function_name:
         return []
     node = _get_test_function_node(source, function_name)
     if node is None:
         return []
-    entries: list[tuple[str, int]] = []
-    for sub in _iter_direct_body_nodes(node):
+    local_names = _local_names(node)
+    body_nodes = (
+        _iter_direct_body_nodes(node) if include_unreachable else _iter_reachable_body_nodes(node)
+    )
+    entries: list[_AssertionEntry] = []
+    for sub in body_nodes:
+        check: ast.expr
         if isinstance(sub, ast.Assert):
-            if not _is_trivial_assert(sub):
-                entries.append((f"assert:{ast.dump(sub.test)}", sub.lineno))
+            if _is_trivial_assert(sub):
+                continue
+            kind, check = "assert", sub.test
         elif isinstance(sub, ast.Call) and _is_assertion_check(sub):
-            entries.append((f"call:{ast.dump(sub)}", sub.lineno))
+            kind, check = "call", sub
+        else:
+            continue
+        entries.append(
+            _AssertionEntry(
+                f"{kind}:{ast.dump(check)}",
+                f"{kind}:{_rename_insensitive_dump(check, local_names)}",
+                sub.lineno,
+            )
+        )
     return entries
 
 
 def _direct_body_non_trivial_assertions(source: str | None, function_name: str) -> Counter[str]:
-    """Count non-trivial assert/raises checks in ``function_name``'s direct body."""
+    """Count non-trivial assert/raises checks that can run in ``function_name``'s direct body."""
 
     return Counter(
-        key for key, _ in _direct_body_non_trivial_assertion_entries(source, function_name)
+        entry.key for entry in _direct_body_non_trivial_assertion_entries(source, function_name)
     )
 
 
@@ -1518,6 +1709,20 @@ def _source_function_preserves_or_replaces_assertions(
     return gained >= lost
 
 
+def _entries_without_match(
+    entries: list[_AssertionEntry], others: list[_AssertionEntry]
+) -> list[_AssertionEntry]:
+    """Return the ``entries`` left after pairing each one with an equal key in ``others``."""
+
+    remaining = Counter(entry.key for entry in entries) - Counter(entry.key for entry in others)
+    unmatched: list[_AssertionEntry] = []
+    for entry in entries:
+        if remaining[entry.key] > 0:
+            remaining[entry.key] -= 1
+            unmatched.append(entry)
+    return unmatched
+
+
 def _ast_relocated_assertions(
     base_source: str | None,
     head_source: str | None,
@@ -1526,36 +1731,46 @@ def _ast_relocated_assertions(
     """Detect non-trivial assertions lost from existing tests and copied into ``deliberate_fn``.
 
     Compares base and HEAD ASTs directly so Git diff alignment (for example when the new
-    deliberate-break test is inserted above the source test) cannot hide a relocation.
+    deliberate-break test is inserted above the source test) cannot hide a relocation. Renaming
+    a local variable does not hide one either, as long as the source test still exists. A source
+    test that is gone is matched by exact names, so renaming a test is not read as a relocation.
     """
 
     if not base_source or not head_source or not deliberate_fn:
         return []
-    deliberate_checks = _direct_body_non_trivial_assertions(head_source, deliberate_fn)
-    if not deliberate_checks:
+    # Dead code counts here: a check moved into it has still left the source test.
+    deliberate_entries = _direct_body_non_trivial_assertion_entries(
+        head_source, deliberate_fn, include_unreachable=True
+    )
+    if not deliberate_entries:
         return []
+    deliberate_keys = {entry.key for entry in deliberate_entries}
+    deliberate_renamed_keys = {entry.rename_insensitive_key for entry in deliberate_entries}
     base_lines = base_source.splitlines()
     relocated: list[str] = []
     for fn_name in _test_function_line_ranges(base_source):
         if fn_name == deliberate_fn:
             continue
         base_entries = _direct_body_non_trivial_assertion_entries(base_source, fn_name)
-        base_checks = Counter(key for key, _ in base_entries)
-        head_checks = _direct_body_non_trivial_assertions(head_source, fn_name)
-        lost_checks = base_checks - head_checks
-        if not lost_checks:
+        head_entries = _direct_body_non_trivial_assertion_entries(head_source, fn_name)
+        if len(head_entries) >= len(base_entries):
             continue
-        gained = sum((head_checks - base_checks).values())
-        lost = sum(lost_checks.values())
-        if gained >= lost:
-            continue
-        remaining = Counter(lost_checks)
-        for key, lineno in base_entries:
-            if remaining[key] <= 0:
+        source_exists = _get_test_function_node(head_source, fn_name) is not None
+        lost = _entries_without_match(base_entries, head_entries)
+        gained_renamed = Counter(
+            entry.rename_insensitive_key
+            for entry in _entries_without_match(head_entries, base_entries)
+        )
+        for entry in lost:
+            if gained_renamed[entry.rename_insensitive_key] > 0:
+                # The source test kept this check and only renamed a local in it.
+                gained_renamed[entry.rename_insensitive_key] -= 1
                 continue
-            remaining[key] -= 1
-            if deliberate_checks[key] > 0 and 1 <= lineno <= len(base_lines):
-                relocated.append(f"-{base_lines[lineno - 1]}"[:240])
+            moved = entry.key in deliberate_keys or (
+                source_exists and entry.rename_insensitive_key in deliberate_renamed_keys
+            )
+            if moved and 1 <= entry.lineno <= len(base_lines):
+                relocated.append(f"-{base_lines[entry.lineno - 1]}"[:240])
     return relocated
 
 
