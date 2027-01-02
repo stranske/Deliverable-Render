@@ -54,10 +54,10 @@ index 2ac5130..9cf7480 100644
      for text in (named_line, markdown):
 diff --git a/tests/test_deliberate_break_helper.py b/tests/test_deliberate_break_helper.py
 new file mode 100644
-index 0000000..6680be9
+index 0000000..85a174d
 --- /dev/null
 +++ b/tests/test_deliberate_break_helper.py
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,153 @@
 +"""Regression tests for deliberate-break target selection in shared automation."""
 +
 +import subprocess
@@ -161,10 +161,22 @@ index 0000000..6680be9
 +    assert spec.break_file == expected
 +
 +
-+def test_text_mutation_prefers_padded_python_path_over_yaml_fallback() -> None:
-+    body = """\
++@pytest.mark.parametrize(
++    "additional_reference",
++    [
++        pytest.param("", id="padded-source-only"),
++        pytest.param(
++            "- See `src/metric_facts.py: line 42` for background.", id="skip-prose-location"
++        ),
++    ],
++)
++def test_text_mutation_prefers_valid_python_path_over_yaml_fallback(
++    additional_reference: str,
++) -> None:
++    body = f"""\
 +## Tasks
 +- Configure the fields in `config/fields.yaml`.
++{additional_reference}
 +- Build the text in ` src/communication.py:42-44 `.
 +
 +## Acceptance Criteria

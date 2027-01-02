@@ -875,10 +875,22 @@ def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -
     assert spec.break_file == "scripts/check_deliberate_break.py"
 
 
-def test_text_mutation_prefers_padded_python_path_over_yaml_fallback() -> None:
-    body = """\
+@pytest.mark.parametrize(
+    "additional_reference",
+    [
+        pytest.param("", id="padded-source-only"),
+        pytest.param(
+            "- See `src/metric_facts.py: line 42` for background.", id="skip-prose-location"
+        ),
+    ],
+)
+def test_text_mutation_prefers_valid_python_path_over_yaml_fallback(
+    additional_reference: str,
+) -> None:
+    body = f"""\
 ## Tasks
 - Configure the fields in `config/fields.yaml`.
+{additional_reference}
 - Build the text in ` src/communication.py:42-44 `.
 
 ## Acceptance Criteria
