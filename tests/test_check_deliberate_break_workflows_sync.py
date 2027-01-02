@@ -12,6 +12,7 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _LOCAL_SCRIPT = _REPO_ROOT / "scripts" / "check_deliberate_break.py"
+_UPSTREAM_PATCH_DIR = _REPO_ROOT / ".github" / "upstream-patches"
 _WORKFLOWS_MAIN_SCRIPT_URL = (
     "https://raw.githubusercontent.com/stranske/Workflows/main/scripts/check_deliberate_break.py"
 )
@@ -144,3 +145,14 @@ def test_read_timeout_skips_outside_ci(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(pytest.skip.Exception, match="could not download"):
         _fetch_workflows_main_script()
+
+
+def test_no_workflows_fix_is_staged_as_a_local_patch() -> None:
+    """A Workflows fix must land in Workflows; a patch stored here delivers nothing (#324)."""
+
+    staged = sorted(
+        path.relative_to(_REPO_ROOT).as_posix()
+        for path in _UPSTREAM_PATCH_DIR.rglob("*")
+        if path.suffix in {".patch", ".diff"}
+    )
+    assert staged == [], f"open a stranske/Workflows pull request instead of storing {staged}"
