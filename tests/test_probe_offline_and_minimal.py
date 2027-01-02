@@ -6,12 +6,21 @@ import re
 import subprocess
 import sys
 from html.parser import HTMLParser
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 
+import pytest
+
+import deliverable_render.probe as probe
 from deliverable_render.probe.build_probe import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
-_PROBE_CLI_ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+_PROBE_CLI_ENV = {
+    **os.environ,
+    "PYTHONPATH": str(ROOT / "src"),
+    "PYTHONOPTIMIZE": "",  # Keep the assertions in the import-order subprocesses enabled.
+}
 
 EXTERNAL_URL_RE = re.compile(
     r"""(?:src|href)\s*=\s*["'](?:https?:|//)[^"']+["']""",
@@ -464,6 +473,157 @@ assert first == second
     assert proc.returncode == 0, proc.stderr
 
 
+@pytest.mark.parametrize("first_use", ["package_call", "direct_call", "module_import"])
+def test_probe_package_export_survives_package_first_import(first_use: str) -> None:
+    script = """
+import sys
+from importlib import import_module
+
+import deliverable_render.probe as probe
+from deliverable_render.probe import build_probe as package_build_probe
+
+module_name = "deliverable_render.probe.build_probe"
+assert module_name not in sys.modules
+if sys.argv[1] == "module_import":
+    import_module(module_name)
+    from deliverable_render.probe import build_probe as package_build_probe_after_import
+
+    assert package_build_probe_after_import is package_build_probe
+    first = package_build_probe_after_import()
+elif sys.argv[1] == "direct_call":
+    from deliverable_render.probe.build_probe import build_probe as direct_build_probe
+
+    first = direct_build_probe()
+else:
+    first = package_build_probe()
+
+from deliverable_render.probe import build_probe as package_build_probe_after
+from deliverable_render.probe.build_probe import build_probe as direct_build_probe
+
+assert module_name in sys.modules
+submodule = import_module(module_name)
+assert sys.modules[module_name] is submodule
+assert submodule.build_probe is direct_build_probe
+assert probe.build_probe is package_build_probe is package_build_probe_after
+assert package_build_probe_after() == direct_build_probe() == first
+assert package_build_probe_after(False) == direct_build_probe(False)
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script, first_use],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("first_import", ["from-import", "dotted-import", "importlib"])
+def test_probe_package_export_survives_submodule_first_import(first_import: str) -> None:
+    script = """
+import sys
+from importlib import import_module
+
+module_name = "deliverable_render.probe.build_probe"
+if sys.argv[1] == "dotted-import":
+    import deliverable_render.probe.build_probe
+elif sys.argv[1] == "importlib":
+    first_module = import_module(module_name)
+else:
+    from deliverable_render.probe.build_probe import build_probe as direct_build_probe
+
+import deliverable_render.probe as probe
+from deliverable_render.probe import build_probe as package_build_probe
+
+assert module_name in sys.modules
+assert callable(package_build_probe), "the submodule import replaced the package function"
+assert probe.build_probe is package_build_probe
+submodule = import_module(module_name)
+assert submodule is sys.modules[module_name]
+if sys.argv[1] == "importlib":
+    assert submodule is first_module
+if sys.argv[1] != "from-import":
+    from deliverable_render.probe.build_probe import build_probe as direct_build_probe
+assert submodule.build_probe is direct_build_probe
+assert package_build_probe() == direct_build_probe()
+assert package_build_probe(include_pyodide_stage=False) == direct_build_probe(
+    include_pyodide_stage=False
+)
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script, first_import],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_probe_package_preserves_ordinary_attribute_assignments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    submodule = import_module("deliverable_render.probe.build_probe")
+    same_name_module = ModuleType(submodule.__name__)
+
+    monkeypatch.setattr(probe, "module_alias", submodule, raising=False)
+    assert vars(probe)["module_alias"] is submodule
+    monkeypatch.setattr(probe, "build_probe", same_name_module)
+    assert vars(probe)["build_probe"] is same_name_module
+
+
+def test_probe_package_export_remains_callable_after_builder_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    submodule = import_module("deliverable_render.probe.build_probe")
+    package_build_probe = probe.build_probe
+
+    def fail_build(include_pyodide_stage: bool) -> str:
+        raise OSError("probe build failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(submodule, "build_probe", fail_build)
+        with pytest.raises(OSError, match="probe build failed"):
+            probe.build_probe()
+
+    assert probe.build_probe is package_build_probe
+    assert probe.build_probe() == submodule.build_probe()
+
+
+def test_probe_submodule_access_with_package_function_binding() -> None:
+    # Issue #308 asks for the package function to win over the child-module binding, so
+    # ``import ... as`` yields that function; the module is reached through importlib.
+    script = """
+import sys
+from importlib import import_module
+from unittest import mock
+
+import deliverable_render.probe as probe
+import deliverable_render.probe.build_probe as bound
+
+module_name = "deliverable_render.probe.build_probe"
+submodule = import_module(module_name)
+assert submodule is sys.modules[module_name]
+assert callable(submodule.main)
+assert bound is probe.build_probe
+assert bound is not submodule
+assert bound() == submodule.build_probe()
+
+with mock.patch(f"{module_name}.build_probe", return_value="patched") as patched:
+    assert submodule.build_probe is patched
+    assert probe.build_probe() == "patched"
+assert probe.build_probe() == submodule.build_probe() != "patched"
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_PROBE_CLI_ENV,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
 def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     out = tmp_path / "probe.html"
     module = ["-m", "deliverable_render.probe.build_probe"]
@@ -476,6 +636,7 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
         env=_PROBE_CLI_ENV,
     )
     assert proc.returncode == 0, proc.stderr
+    assert "found in sys.modules after import of package" not in proc.stderr
     written = out.read_text(encoding="utf-8")
     assert written == build_probe()
     assert out.stat().st_size > 1000
@@ -515,3 +676,29 @@ def test_build_probe_cli_writes_expected_html(tmp_path: Path) -> None:
     )
     assert proc_force.returncode == 0, proc_force.stderr
     assert out.read_text(encoding="utf-8") == build_probe()
+
+
+def test_build_probe_cli_is_byte_exact_without_runtime_warnings(tmp_path: Path) -> None:
+    def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+        proc = subprocess.run(
+            [sys.executable, "-m", "deliverable_render.probe.build_probe", *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**_PROBE_CLI_ENV, "PYTHONWARNINGS": "default"},
+        )
+        assert "RuntimeWarning" not in proc.stderr, proc.stderr
+        return proc
+
+    out = tmp_path / "probe.html"
+    sentinel = b"existing output\r\n"
+    out.write_bytes(sentinel)
+    assert run_cli("--out", out.name).returncode == 2
+    assert out.read_bytes() == sentinel
+
+    assert run_cli("--force", "--out", out.name).returncode == 0
+    assert out.read_bytes() == build_probe().encode("utf-8")
+
+    assert run_cli("--force", "--no-pyodide", "--out", out.name).returncode == 0
+    assert out.read_bytes() == build_probe(include_pyodide_stage=False).encode("utf-8")
