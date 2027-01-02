@@ -786,6 +786,14 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
             "Task: `src/invalid path/metric_facts.py:139-140` is a prose label.",
             "src/deliverable_render/store/communication.py",
         ),
+        (
+            "Task: `src/deliverable_render/store/metric_facts.py: line 139` is a prose location.",
+            "src/deliverable_render/store/communication.py",
+        ),
+        (
+            "Task: `src/deliverable_render/store/metric_facts.yaml:139` configures the fields.",
+            "src/deliverable_render/store/communication.py",
+        ),
     ],
     ids=[
         "prefer-metric-facts",
@@ -794,6 +802,8 @@ def test_fallback_named_test_line_prefers_confirm_named_test() -> None:
         "first-source-path",
         "parent-path",
         "prose-label",
+        "prose-location",
+        "non-python-source",
     ],
 )
 def test_fallback_marker_links_deliberate_break_to_confirm_named_test(
@@ -840,6 +850,9 @@ def test_parse_deliberate_break_spec_uses_deliberate_break_confirm_test_name() -
         pytest.param("The change is scoped to the helper.", id="no-src-reference"),
         pytest.param("An example uses `/workspace/metric_facts.py:42`.", id="absolute-path"),
         pytest.param("A prose label refers to `src/metric facts.py:42`.", id="prose-label"),
+        pytest.param(
+            "A prose location refers to `src/metric_facts.py: line 42`.", id="prose-location"
+        ),
         pytest.param("An example uses `src/../metric_facts.py:42`.", id="parent-path"),
         pytest.param(r"An example uses `src/pkg\..\metric_facts.py:42`.", id="backslash-parent"),
     ],
@@ -859,6 +872,60 @@ def test_text_mutation_falls_back_to_script_outside_src(source_reference: str) -
 
     assert spec is not None
     assert spec.test_id == "tests/test_helper.py::test_selected_source"
+    assert spec.break_file == "scripts/check_deliberate_break.py"
+
+
+@pytest.mark.parametrize(
+    ("additional_reference", "later_source"),
+    [
+        pytest.param("", "", id="padded-source-only"),
+        pytest.param(
+            "- See `src/metric_facts.py: line 42` for background.", "", id="skip-prose-location"
+        ),
+        pytest.param("", "- Also update `src/summary.py`.", id="first-source-wins"),
+    ],
+)
+def test_text_mutation_prefers_valid_python_path_over_yaml_fallback(
+    additional_reference: str, later_source: str
+) -> None:
+    body = f"""\
+## Tasks
+- Configure the fields in `config/fields.yaml`.
+{additional_reference}
+- Build the text in ` src/communication.py:42-44 `.
+{later_source}
+
+## Acceptance Criteria
+- Named test: `tests/test_helper.py::test_selected_source`.
+- Deliberate-break: drop `selected_source` from the text and confirm `test_selected_source` fails.
+"""
+    spec = parse_deliberate_break_spec(body)
+
+    assert spec is not None
+    assert spec.break_file == "src/communication.py"
+
+
+@pytest.mark.parametrize(
+    "ignored_reference",
+    [
+        pytest.param("/workspace/metric_facts.py:42", id="absolute-path"),
+        pytest.param(r"\\server\share\metric_facts.py:42", id="network-path"),
+        pytest.param("../metric_facts.py:42", id="parent-path"),
+        pytest.param(r"src/subdir\..\metric_facts.py:42", id="backslash-parent"),
+    ],
+)
+def test_text_mutation_prefers_repo_relative_revert_target(ignored_reference: str) -> None:
+    body = f"""\
+## Tasks
+- Build the text in `src/metric_facts.py`.
+
+## Acceptance Criteria
+- Named test: `tests/test_helper.py::test_selected_source`.
+- Deliberate-break: drop `selected_source` from the text, revert `{ignored_reference}`, then revert `scripts/check_deliberate_break.py:24` and confirm `test_selected_source` fails.
+"""
+    spec = parse_deliberate_break_spec(body)
+
+    assert spec is not None
     assert spec.break_file == "scripts/check_deliberate_break.py"
 
 
